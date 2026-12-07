@@ -288,6 +288,21 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     }
 }
 
+/// Nest `inner` at `path` and redirect `{path}/` to `location`, the
+/// full URL of `path`. A router nested at `/x` answers `/x` but not
+/// `/x/`, and links such as the directory listing's end in `/`.
+pub fn nest_with_slash_redirect(
+    router: Router,
+    path: &str,
+    inner: Router,
+    location: String,
+) -> Router {
+    router.nest(path, inner).route(
+        &format!("{path}/"),
+        get(move || async move { Redirect::permanent(&location) }),
+    )
+}
+
 fn build_directory_router(state: Arc<AppState>) -> Router {
     use crate::controllers::directory;
     let static_dir = state.static_dir.clone();
@@ -317,8 +332,9 @@ fn build_directory_router(state: Arc<AppState>) -> Router {
             Err(_) => continue,
         }
         let child_state = Arc::new(AppState::nested(&state, child_root, &name));
+        let location = child_state.url_prefix.clone();
         let branch_router = build_branch_router_inner(child_state);
-        router = router.nest(&format!("/{name}"), branch_router);
+        router = nest_with_slash_redirect(router, &format!("/{name}"), branch_router, location);
     }
     router.layer(TraceLayer::new_for_http())
 }
@@ -370,8 +386,9 @@ fn build_user_dirs_router(state: Arc<AppState>, trunk_dir: Option<String>) -> Ro
                 static_dir: state.static_dir.clone(),
                 http_serve_cache: std::sync::OnceLock::new(),
             });
+            let location = child_state.url_prefix.clone();
             let branch_router = build_branch_router_inner(child_state);
-            router = router.nest(&nested_prefix, branch_router);
+            router = nest_with_slash_redirect(router, &nested_prefix, branch_router, location);
         }
     }
 
@@ -392,8 +409,14 @@ fn build_user_dirs_router(state: Arc<AppState>, trunk_dir: Option<String>) -> Ro
                 Err(_) => continue,
             }
             let child_state = Arc::new(AppState::nested(&state, child_root, &branch_name));
+            let location = child_state.url_prefix.clone();
             let branch_router = build_branch_router_inner(child_state);
-            router = router.nest(&format!("/{branch_name}"), branch_router);
+            router = nest_with_slash_redirect(
+                router,
+                &format!("/{branch_name}"),
+                branch_router,
+                location,
+            );
         }
     }
 
@@ -507,11 +530,9 @@ mod tests {
         router.clone().oneshot(req).await.unwrap()
     }
 
-    /// Mounted under a prefix (as `--prefix` and embedders do), a branch
-    /// page links its stylesheet inside the prefix and the favicon
-    /// redirects into it.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn links_stay_under_url_prefix() {
+    /// A directory with one branch, `trunk`, mounted under `PREFIX` as
+    /// `--prefix` and embedders do.
+    fn prefixed_directory() -> (tempfile::TempDir, Router) {
         breezyshim::init();
         let tmp = tempfile::tempdir().unwrap();
         let trunk = tmp.path().join("trunk");
@@ -532,7 +553,14 @@ mod tests {
             None,
             PREFIX.to_string(),
         ));
-        let router = Router::new().nest(PREFIX, build_router(state));
+        (tmp, Router::new().nest(PREFIX, build_router(state)))
+    }
+
+    /// Under a prefix, a branch page links its stylesheet inside the
+    /// prefix and the favicon redirects into it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn links_stay_under_url_prefix() {
+        let (_tmp, router) = prefixed_directory();
 
         let resp = fetch(&router, &format!("{PREFIX}/trunk/changes")).await;
         assert_eq!(resp.status(), StatusCode::OK);
@@ -548,5 +576,17 @@ mod tests {
         let resp = fetch(&router, &format!("{PREFIX}/favicon.ico")).await;
         let location = resp.headers()[header::LOCATION].to_str().unwrap();
         assert_eq!(location, format!("{PREFIX}/static/images/favicon.ico"));
+    }
+
+    /// The directory listing links a branch as `<name>/`, which must
+    /// redirect to the branch instead of returning 404.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn trailing_slash_redirects() {
+        let (_tmp, router) = prefixed_directory();
+
+        let resp = fetch(&router, &format!("{PREFIX}/trunk/")).await;
+        assert!(resp.status().is_redirection(), "{}", resp.status());
+        let location = resp.headers()[header::LOCATION].to_str().unwrap();
+        assert_eq!(location, format!("{PREFIX}/trunk"));
     }
 }
