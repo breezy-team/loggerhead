@@ -4,15 +4,15 @@
 <meta content="text/html; charset=utf-8" http-equiv="Content-Type" />
 <meta name="generator" content="loggerhead-rust" />
 <title>{% block title %}{{ nick }}{% endblock %}</title>
-<link rel="stylesheet" href="/static/css/global.css" />
-<link rel="shortcut icon" href="/static/images/favicon.png" />
+<link rel="stylesheet" href="{{ url_prefix }}/static/css/global.css" />
+<link rel="shortcut icon" href="{{ url_prefix }}/static/images/favicon.png" />
 <script type="text/javascript">
 var global_path = '{{ url_prefix }}/';
-var collapsed_icon_path = '/static/images/treeCollapsed.png';
-var expanded_icon_path = '/static/images/treeExpanded.png';
+var collapsed_icon_path = '{{ url_prefix }}/static/images/treeCollapsed.png';
+var expanded_icon_path = '{{ url_prefix }}/static/images/treeExpanded.png';
 </script>
-<script type="text/javascript" src="/static/javascript/jquery.min.js"></script>
-<script type="text/javascript" src="/static/javascript/custom.js"></script>
+<script type="text/javascript" src="{{ url_prefix }}/static/javascript/jquery.min.js"></script>
+<script type="text/javascript" src="{{ url_prefix }}/static/javascript/custom.js"></script>
 {% block head_extras %}{% endblock %}
 </head>
 <body class="public">
