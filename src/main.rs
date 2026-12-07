@@ -6,7 +6,7 @@ use clap::Parser;
 use tower_http::services::ServeDir;
 use tracing_subscriber::{EnvFilter, FmtSubscriber};
 
-use loggerhead::app::{build_router, AppState};
+use loggerhead::app::{build_router, nest_with_slash_redirect, AppState};
 use loggerhead::cache::RevInfoDiskCache;
 use loggerhead::config::Args;
 
@@ -96,7 +96,7 @@ async fn main() -> anyhow::Result<()> {
     } else {
         // Serve the same app under `<prefix>/…` when deployed behind a
         // reverse proxy that forwards the original path.
-        Router::new().nest(&prefix, inner)
+        nest_with_slash_redirect(Router::new(), &prefix, inner, prefix.clone())
     };
     // The static prefix need not be under --prefix, so serve it beside the
     // app, not inside the nested router.

@@ -1,6 +1,12 @@
 What's changed in loggerhead?
 =============================
 
+unreleased
+----------
+
+    - Redirect a branch or ``--prefix`` URL that ends in ``/`` instead
+      of returning 404. (Zainab Mehmut)
+
 3.2.1 [20Dec2026]
 -----------------
 
