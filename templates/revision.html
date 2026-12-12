@@ -2,13 +2,13 @@
 {% block title %}{{ nick }} : revision {{ revno }}{% endblock %}
 
 {% block head_extras %}
-<link rel="stylesheet" type="text/css" media="all" href="/static/css/diff.css"/>
+<link rel="stylesheet" type="text/css" media="all" href="{{ url_prefix }}/static/css/diff.css"/>
 <script type="text/javascript">
 var link_data = {{ link_data|safe }};
 var specific_path = null;
 var path_to_id = {{ path_to_id|safe }};
 </script>
-<script type="text/javascript" src="/static/javascript/diff.js"></script>
+<script type="text/javascript" src="{{ url_prefix }}/static/javascript/diff.js"></script>
 {% endblock %}
 
 {% block heading %}
@@ -119,11 +119,11 @@ var path_to_id = {{ path_to_id|safe }};
 <div class="clear"><!-- --></div>
 </div>
 
-<p class="expand show_if_js" id="expand_all"><a href="#"><img alt="expand all" src="/static/images/treeCollapsed.png" /> expand all</a></p>
-<p class="expand" id="collapse_all" style="display:none;"><a href="#"><img alt="collapse all" src="/static/images/treeExpanded.png" /> collapse all</a></p>
+<p class="expand show_if_js" id="expand_all"><a href="#"><img alt="expand all" src="{{ url_prefix }}/static/images/treeCollapsed.png" /> expand all</a></p>
+<p class="expand" id="collapse_all" style="display:none;"><a href="#"><img alt="collapse all" src="{{ url_prefix }}/static/images/treeExpanded.png" /> collapse all</a></p>
 <p class="expand show_if_js"><a id="toggle_unified_sbs" href="#">Show diffs side-by-side</a></p>
-<p class="codin"><img alt="added" src="/static/images/newCode.gif" /> added</p>
-<p class="codin"><img alt="removed" src="/static/images/deleteCode.gif" /> removed</p>
+<p class="codin"><img alt="added" src="{{ url_prefix }}/static/images/newCode.gif" /> added</p>
+<p class="codin"><img alt="removed" src="{{ url_prefix }}/static/images/deleteCode.gif" /> removed</p>
 <form onSubmit="compute_diff_links(); return false">Lines of Context:<input type="text" id="contextLines" size="2" length="7" value="3" onKeyUp="compute_diff_links(); return false"/></form>
 <div class="clear"><!-- --></div>
 
@@ -132,10 +132,10 @@ var path_to_id = {{ path_to_id|safe }};
 <div class="diff" id="diff-{{ loop.index0 }}">
 <div class="diffBox">
 <a class="the-link" href="{{ url_prefix }}/revision/{{ revno }}/{{ f.path }}" id="{{ f.path }}" title="View changes to {{ f.path }} only">
-<img class="expand_diff" src="/static/images/treeCollapsed.png" /> {{ f.path }}
+<img class="expand_diff" src="{{ url_prefix }}/static/images/treeCollapsed.png" /> {{ f.path }}
 </a>
 </div>
-<div class="diffinfo" style="display:none"><div class="loading"><img src="/static/images/spinner.gif" /></div></div>
+<div class="diffinfo" style="display:none"><div class="loading"><img src="{{ url_prefix }}/static/images/spinner.gif" /></div></div>
 </div>
 {% endfor %}
 </div>

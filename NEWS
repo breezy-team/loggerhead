@@ -1,6 +1,19 @@
 What's changed in loggerhead?
 =============================
 
+unreleased
+----------
+
+    - Keep static asset links, the directory listing links and the
+      favicon redirect under the URL prefix, and serve ``/static`` under
+      every branch, so pages work under ``--prefix`` or an embedder's
+      ``url_prefix``. (Zainab Mehmut)
+
+    - Redirect a branch or ``--prefix`` URL that ends in ``/`` to the
+      same URL without the slash, instead of returning 404. The
+      directory listing and the branch breadcrumbs link to these.
+      (Zainab Mehmut)
+
 3.1.0 [16Nov2026]
 -----------------
 

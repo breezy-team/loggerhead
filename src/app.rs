@@ -288,6 +288,21 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     }
 }
 
+/// Nest `inner` at `path` and redirect `{path}/` to `location`, the
+/// full URL of `path`. A router nested at `/x` answers `/x` but not
+/// `/x/`, and links such as the directory listing's end in `/`.
+pub fn nest_with_slash_redirect(
+    router: Router,
+    path: &str,
+    inner: Router,
+    location: String,
+) -> Router {
+    router.nest(path, inner).route(
+        &format!("{path}/"),
+        get(move || async move { Redirect::permanent(&location) }),
+    )
+}
+
 fn build_directory_router(state: Arc<AppState>) -> Router {
     use crate::controllers::directory;
     let static_dir = state.static_dir.clone();
@@ -297,7 +312,10 @@ fn build_directory_router(state: Arc<AppState>) -> Router {
         .with_state(state.clone());
     let mut router: Router<()> = top
         .nest_service("/static", ServeDir::new(&static_dir))
-        .route("/favicon.ico", get(favicon_redirect));
+        .route(
+            "/favicon.ico",
+            get(favicon_redirect).with_state(state.clone()),
+        );
     // Discover branches once at startup and mount each under /<name>.
     // New branches added to the directory after startup will 404 until
     // the server restarts — acceptable for a loggerhead deployment.
@@ -314,8 +332,9 @@ fn build_directory_router(state: Arc<AppState>) -> Router {
             Err(_) => continue,
         }
         let child_state = Arc::new(AppState::nested(&state, child_root, &name));
+        let location = child_state.url_prefix.clone();
         let branch_router = build_branch_router_inner(child_state);
-        router = router.nest(&format!("/{name}"), branch_router);
+        router = nest_with_slash_redirect(router, &format!("/{name}"), branch_router, location);
     }
     router.layer(TraceLayer::new_for_http())
 }
@@ -328,7 +347,10 @@ fn build_user_dirs_router(state: Arc<AppState>, trunk_dir: Option<String>) -> Ro
         .with_state(state.clone());
     let mut router: Router<()> = top
         .nest_service("/static", ServeDir::new(&static_dir))
-        .route("/favicon.ico", get(favicon_redirect));
+        .route(
+            "/favicon.ico",
+            get(favicon_redirect).with_state(state.clone()),
+        );
 
     // ~user/branch branches. Each user directory under <root> holds
     // branches; each branch is mounted at /~<user>/<branch>/.
@@ -364,8 +386,9 @@ fn build_user_dirs_router(state: Arc<AppState>, trunk_dir: Option<String>) -> Ro
                 static_dir: state.static_dir.clone(),
                 http_serve_cache: std::sync::OnceLock::new(),
             });
+            let location = child_state.url_prefix.clone();
             let branch_router = build_branch_router_inner(child_state);
-            router = router.nest(&nested_prefix, branch_router);
+            router = nest_with_slash_redirect(router, &nested_prefix, branch_router, location);
         }
     }
 
@@ -386,8 +409,14 @@ fn build_user_dirs_router(state: Arc<AppState>, trunk_dir: Option<String>) -> Ro
                 Err(_) => continue,
             }
             let child_state = Arc::new(AppState::nested(&state, child_root, &branch_name));
+            let location = child_state.url_prefix.clone();
             let branch_router = build_branch_router_inner(child_state);
-            router = router.nest(&format!("/{branch_name}"), branch_router);
+            router = nest_with_slash_redirect(
+                router,
+                &format!("/{branch_name}"),
+                branch_router,
+                location,
+            );
         }
     }
 
@@ -416,21 +445,20 @@ fn list_subdirs(root: &str) -> Vec<String> {
 }
 
 fn build_branch_router(state: Arc<AppState>) -> Router {
-    let static_dir = state.static_dir.clone();
-    build_branch_router_inner(state)
-        .nest_service("/static", ServeDir::new(&static_dir))
-        .route("/favicon.ico", get(favicon_redirect))
+    build_branch_router_inner(state.clone())
+        .route("/favicon.ico", get(favicon_redirect).with_state(state))
         .layer(TraceLayer::new_for_http())
 }
 
 /// Redirect `/favicon.ico` to the static asset so browsers that request
 /// the conventional path don't hit a 404. Matches Python loggerhead's
 /// top-level `favicon_app` handler.
-async fn favicon_redirect() -> Redirect {
-    Redirect::permanent("/static/images/favicon.ico")
+async fn favicon_redirect(State(state): State<Arc<AppState>>) -> Redirect {
+    Redirect::permanent(&state.url("/static/images/favicon.ico"))
 }
 
-/// Per-branch routes, without the top-level `/static` mount or tracing
+/// Per-branch routes, including a `/static` mount so templates can
+/// link assets as `{url_prefix}/static/...`, but without the tracing
 /// layer. Used both directly in single-branch mode and from
 /// `build_directory_router` at each `/<branch>` nesting point.
 fn build_branch_router_inner(state: Arc<AppState>) -> Router {
@@ -483,5 +511,82 @@ fn build_branch_router_inner(state: Arc<AppState>) -> Router {
             state.clone(),
             http_serve_layer,
         ))
+        .nest_service("/static", ServeDir::new(&state.static_dir))
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use breezyshim::controldir::{create_standalone_workingtree, ControlDirFormat};
+    use breezyshim::workingtree::WorkingTree;
+    use tower::ServiceExt;
+
+    const PREFIX: &str = "/bzr/example";
+
+    async fn fetch(router: &Router, uri: &str) -> Response {
+        let req = Request::builder().uri(uri).body(Body::empty()).unwrap();
+        router.clone().oneshot(req).await.unwrap()
+    }
+
+    /// A directory with one branch, `trunk`, mounted under `PREFIX` as
+    /// `--prefix` and embedders do.
+    fn prefixed_directory() -> (tempfile::TempDir, Router) {
+        breezyshim::init();
+        let tmp = tempfile::tempdir().unwrap();
+        let trunk = tmp.path().join("trunk");
+        std::fs::create_dir(&trunk).unwrap();
+        let wt = create_standalone_workingtree(&trunk, &ControlDirFormat::default()).unwrap();
+        wt.build_commit()
+            .message("Initial")
+            .committer("Joe Example <joe@example.com>")
+            .allow_pointless(true)
+            .commit()
+            .unwrap();
+        let state = Arc::new(AppState::new(
+            tmp.path().to_string_lossy().into_owned(),
+            None,
+            false,
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static"),
+            false,
+            None,
+            PREFIX.to_string(),
+        ));
+        (tmp, Router::new().nest(PREFIX, build_router(state)))
+    }
+
+    /// Under a prefix, a branch page links its stylesheet inside the
+    /// prefix and the favicon redirects into it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn links_stay_under_url_prefix() {
+        let (_tmp, router) = prefixed_directory();
+
+        let resp = fetch(&router, &format!("{PREFIX}/trunk/changes")).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let css = format!("{PREFIX}/trunk/static/css/global.css");
+        assert!(std::str::from_utf8(&body)
+            .unwrap()
+            .contains(&format!("href=\"{css}\"")));
+        assert_eq!(fetch(&router, &css).await.status(), StatusCode::OK);
+
+        let resp = fetch(&router, &format!("{PREFIX}/favicon.ico")).await;
+        let location = resp.headers()[header::LOCATION].to_str().unwrap();
+        assert_eq!(location, format!("{PREFIX}/static/images/favicon.ico"));
+    }
+
+    /// The directory listing links a branch as `<name>/`, which must
+    /// redirect to the branch instead of returning 404.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn trailing_slash_redirects() {
+        let (_tmp, router) = prefixed_directory();
+
+        let resp = fetch(&router, &format!("{PREFIX}/trunk/")).await;
+        assert!(resp.status().is_redirection(), "{}", resp.status());
+        let location = resp.headers()[header::LOCATION].to_str().unwrap();
+        assert_eq!(location, format!("{PREFIX}/trunk"));
+    }
 }

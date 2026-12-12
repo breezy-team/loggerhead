@@ -2,7 +2,7 @@
 {% block title %}{{ nick }} : files for revision {{ revno }}{% endblock %}
 
 {% block head_extras %}
-<link rel="stylesheet" type="text/css" media="all" href="/static/css/files.css"/>
+<link rel="stylesheet" type="text/css" media="all" href="{{ url_prefix }}/static/css/files.css"/>
 {% endblock %}
 
 {% block heading %}
@@ -54,7 +54,7 @@ To get this branch, use: <br/>
 
 {% match parent_path %}{% when Some with (p) %}
 <tr class="blueRow0">
-<td class="summcell" colspan="6"><a href="{{ url_prefix }}/files/{{ revno }}/{{ p }}"><img src="/static/images/ico_folder_up.gif" />..</a></td>
+<td class="summcell" colspan="6"><a href="{{ url_prefix }}/files/{{ revno }}/{{ p }}"><img src="{{ url_prefix }}/static/images/ico_folder_up.gif" />..</a></td>
 </tr>
 {% when None %}{% endmatch %}
 
@@ -62,7 +62,7 @@ To get this branch, use: <br/>
 <tr class="{% if loop.index0 % 2 == 0 %}blueRoweven{% else %}blueRow{% endif %}">
 <td class="date">
   <a href="{{ e.href }}">
-    <img src="/static/images/ico_{% if e.is_dir %}folder{% else %}file{% endif %}.gif" title="View {{ e.name }}" />
+    <img src="{{ url_prefix }}/static/images/ico_{% if e.is_dir %}folder{% else %}file{% endif %}.gif" title="View {{ e.name }}" />
   </a>
   <a class="link" href="{{ e.href }}">{{ e.name }}{% if e.is_dir %}/{% endif %}</a>
 </td>
@@ -73,12 +73,12 @@ To get this branch, use: <br/>
 <td class="timedate2">{% match e.size %}{% when Some with (s) %}{{ s }} bytes{% when None %}{% endmatch %}</td>
 <td class="expcell">
   {% if !e.is_dir %}
-  <a href="{{ e.href }}" title="View {{ e.name }}"><img alt="View" src="/static/images/ico_planilla.gif" /></a>
+  <a href="{{ e.href }}" title="View {{ e.name }}"><img alt="View" src="{{ url_prefix }}/static/images/ico_planilla.gif" /></a>
   {% endif %}
 </td>
 <td class="expcell">
   {% if !e.is_dir %}
-  <a href="{{ url_prefix }}/download/{{ e.last_revid_hex }}/{{ e.name }}" title="Download {{ e.name }} at revision {{ e.last_revno }}"><img alt="Download File" src="/static/images/ico_file_download.gif" /></a>
+  <a href="{{ url_prefix }}/download/{{ e.last_revid_hex }}/{{ e.name }}" title="Download {{ e.name }} at revision {{ e.last_revno }}"><img alt="Download File" src="{{ url_prefix }}/static/images/ico_file_download.gif" /></a>
   {% endif %}
 </td>
 </tr>
