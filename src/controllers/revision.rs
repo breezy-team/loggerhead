@@ -39,6 +39,7 @@ struct RevisionTemplate {
     current_ref: Option<CurrentRef>,
     fileview_active: bool,
     url_prefix: String,
+    static_prefix: String,
     // page-specific
     /// Whether the revision is in the history of this branch.
     in_branch: bool,
@@ -272,6 +273,7 @@ async fn render(state: Arc<AppState>, idref: String, q: RevisionQuery) -> AppRes
         current_ref,
         fileview_active: false,
         url_prefix: state.url_prefix.clone(),
+        static_prefix: state.static_prefix.clone(),
         in_branch,
         revno: change.revno,
         revid_hex: String::from_utf8_lossy(change.revid.as_bytes()).into_owned(),

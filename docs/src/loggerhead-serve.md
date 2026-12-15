@@ -28,6 +28,12 @@ URL prefix, for use when Loggerhead is mounted under a sub-path behind
 a reverse proxy. For example, if the proxy forwards
 `https://example.com/bzr/` to Loggerhead, pass `--prefix=/bzr`.
 
+### `--static-prefix <PREFIX>`
+
+URL path under which pages link the static files (stylesheets, scripts
+and images), and where Loggerhead serves them. Defaults to `/static`,
+also when `--prefix` is set.
+
 ### `--cache-dir <DIR>` (alias: `--cachepath`)
 
 Directory to place the on-disk revision-info cache (SQLite). The cache

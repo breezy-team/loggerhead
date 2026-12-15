@@ -1,6 +1,6 @@
 use askama::Template;
-use axum::http::{header, StatusCode};
-use axum::response::{Html, IntoResponse, Response};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 
 /// Error type surfaced by controllers and returned to axum.
 #[derive(Debug, thiserror::Error)]
@@ -32,9 +32,32 @@ struct ErrorTemplate {
     #[allow(dead_code)]
     fileview_active: bool,
     url_prefix: String,
+    static_prefix: String,
     // page
     error_title: String,
     error_description: String,
+}
+
+/// What an error page shows, kept on the response for `render_error_page`.
+#[derive(Clone)]
+pub(crate) struct ErrorPage {
+    title: String,
+    description: String,
+}
+
+impl ErrorPage {
+    /// Render the page, linking the static files under `static_prefix`.
+    pub(crate) fn render(&self, static_prefix: &str) -> askama::Result<String> {
+        ErrorTemplate {
+            nick: String::new(),
+            fileview_active: false,
+            url_prefix: String::new(),
+            static_prefix: static_prefix.to_string(),
+            error_title: self.title.clone(),
+            error_description: self.description.clone(),
+        }
+        .render()
+    }
 }
 
 impl IntoResponse for AppError {
@@ -54,24 +77,12 @@ impl IntoResponse for AppError {
         let description = self.to_string();
         tracing::error!(error = %self, "request failed");
 
-        let tmpl = ErrorTemplate {
-            nick: String::new(),
-            fileview_active: false,
-            url_prefix: String::new(),
-            error_title: title,
-            error_description: description.clone(),
-        };
-        match tmpl.render() {
-            Ok(body) => (
-                status,
-                [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-                Html(body),
-            )
-                .into_response(),
-            // If rendering the error template itself fails, fall back to
-            // plain text so at least something lands on the wire.
-            Err(_) => (status, description).into_response(),
-        }
+        // `render_error_page` in `build_router` renders this as HTML.
+        let mut response = (status, description.clone()).into_response();
+        response
+            .extensions_mut()
+            .insert(ErrorPage { title, description });
+        response
     }
 }
 
