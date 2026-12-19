@@ -53,11 +53,6 @@ pub async fn show(
         let revid = history
             .fix_revid(&idref)
             .ok_or_else(|| AppError::NotFound(format!("no revision {idref}")))?;
-        if !history.whole.index.contains_key(&revid) {
-            return Err(AppError::NotFound(format!(
-                "revision {idref} not in branch"
-            )));
-        }
         let change = history
             .get_changes(&branch, std::slice::from_ref(&revid))?
             .into_iter()
@@ -70,7 +65,9 @@ pub async fn show(
             parents: change
                 .parents
                 .into_iter()
-                .map(|(_, revno)| ParentView { revno })
+                .map(|(parent, _)| ParentView {
+                    revno: history.revno_or_revid(&parent),
+                })
                 .collect(),
             bugs: change.bugs,
             file_changes: file_changes

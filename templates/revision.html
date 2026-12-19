@@ -22,18 +22,20 @@ var path_to_id = {{ path_to_id|safe }};
 <h1>Viewing all changes in revision {{ revno }}.</h1>
 
 <ul id="submenuTabs">
-<li id="first"><a href="{{ url_prefix }}/files/{{ revno }}" title="browse files at revision {{ revno }}">browse files at revision {{ revno }}</a></li>
-<li><a href="{{ url_prefix }}/revision/{{ revno }}?remember={{ revno }}" title="compare with another revision">compare with another revision</a></li>
-<li><a id="download_link" href="{{ url_prefix }}/diff/{{ revno }}">download diff</a></li>
-<li><a href="{{ url_prefix }}/tarball/{{ revno }}">download tarball</a></li>
-<li id="last"><a href="{{ url_prefix }}/changes/{{ revno }}" title="view history from revision {{ revno }}">view history from revision {{ revno }}</a></li>
+<li id="first"><a href="{{ url_prefix }}/files/{{ revno|urlencode_strict }}" title="browse files at revision {{ revno }}">browse files at revision {{ revno }}</a></li>
+<li><a href="{{ url_prefix }}/revision/{{ revno|urlencode_strict }}?remember={{ revno|urlencode_strict }}" title="compare with another revision">compare with another revision</a></li>
+<li><a id="download_link" href="{{ url_prefix }}/diff/{{ revno|urlencode_strict }}">download diff</a></li>
+<li><a href="{{ url_prefix }}/tarball/{{ revno|urlencode_strict }}">download tarball</a></li>
+{% if in_branch %}
+<li id="last"><a href="{{ url_prefix }}/changes/{{ revno|urlencode_strict }}" title="view history from revision {{ revno }}">view history from revision {{ revno }}</a></li>
+{% endif %}
 </ul>
 
 {% match compare_revno %}
   {% when Some with (cr) %}
   <p class="compare-banner" style="background:#f4f4f4;padding:0.4em 0.8em;border-radius:3px;border-left:3px solid #58a;">
-    Showing diff vs revision <a href="{{ url_prefix }}/revision/{{ cr }}">{{ cr }}</a>.
-    <a href="{{ url_prefix }}/revision/{{ revno }}{{ nav_qs }}">Stop comparing</a>.
+    Showing diff vs revision <a href="{{ url_prefix }}/revision/{{ cr|urlencode_strict }}">{{ cr }}</a>.
+    <a href="{{ url_prefix }}/revision/{{ revno|urlencode_strict }}{{ nav_qs }}">Stop comparing</a>.
   </p>
   {% when None %}
 {% endmatch %}
@@ -42,7 +44,7 @@ var path_to_id = {{ path_to_id|safe }};
   {% when Some with (rr) %}
   <p class="remember-banner" style="background:#fff4d0;padding:0.4em 0.8em;border-radius:3px;border-left:3px solid #c90;">
     Click another revision to compare with revision {{ rr }}.
-    <a href="{{ url_prefix }}/revision/{{ revno }}{{ nav_qs }}">Cancel</a>.
+    <a href="{{ url_prefix }}/revision/{{ revno|urlencode_strict }}{{ nav_qs }}">Cancel</a>.
   </p>
   {% when None %}
 {% endmatch %}
@@ -56,8 +58,8 @@ var path_to_id = {{ path_to_id|safe }};
 <li class="parent"><strong>Parent:</strong>
   {% for p in parents %}
     {% match remember_revno %}
-      {% when Some with (rr) %}<a href="{{ url_prefix }}/revision/{{ p.revno }}?compare_revid={{ rr }}">{{ p.revno }}</a>
-      {% when None %}<a href="{{ url_prefix }}/revision/{{ p.revno }}{{ nav_qs }}">{{ p.revno }}</a>
+      {% when Some with (rr) %}<a href="{{ url_prefix }}/revision/{{ p.revno|urlencode_strict }}?compare_revid={{ rr|urlencode_strict }}">{{ p.revno }}</a>
+      {% when None %}<a href="{{ url_prefix }}/revision/{{ p.revno|urlencode_strict }}{{ nav_qs }}">{{ p.revno }}</a>
     {% endmatch %}
     {% if !loop.last %}, {% endif %}
   {% endfor %}
@@ -87,7 +89,7 @@ var path_to_id = {{ path_to_id|safe }};
 <ul>
 <li class="desc">added:</li>
 {% for f in added %}
-<li class="files"><a href="{{ url_prefix }}/revision/{{ revno }}/{{ f.path }}#{{ f.path }}" title="View changes to {{ f.path }} in revision {{ revno }}">{{ f.path }}</a></li>
+<li class="files"><a href="{{ url_prefix }}/revision/{{ revno|urlencode_strict }}/{{ f.path }}#{{ f.path }}" title="View changes to {{ f.path }} in revision {{ revno }}">{{ f.path }}</a></li>
 {% endfor %}
 </ul>
 {% endif %}
@@ -103,7 +105,7 @@ var path_to_id = {{ path_to_id|safe }};
 <ul>
 <li class="desc">files modified:</li>
 {% for f in modified %}
-<li class="files"><a href="{{ url_prefix }}/revision/{{ revno }}/{{ f.path }}#{{ f.path }}" title="View changes to {{ f.path }} in revision {{ revno }}">{{ f.path }}</a></li>
+<li class="files"><a href="{{ url_prefix }}/revision/{{ revno|urlencode_strict }}/{{ f.path }}#{{ f.path }}" title="View changes to {{ f.path }} in revision {{ revno }}">{{ f.path }}</a></li>
 {% endfor %}
 </ul>
 {% endif %}
@@ -131,7 +133,7 @@ var path_to_id = {{ path_to_id|safe }};
 {% for f in modified %}
 <div class="diff" id="diff-{{ loop.index0 }}">
 <div class="diffBox">
-<a class="the-link" href="{{ url_prefix }}/revision/{{ revno }}/{{ f.path }}" id="{{ f.path }}" title="View changes to {{ f.path }} only">
+<a class="the-link" href="{{ url_prefix }}/revision/{{ revno|urlencode_strict }}/{{ f.path }}" id="{{ f.path }}" title="View changes to {{ f.path }} only">
 <img class="expand_diff" src="/static/images/treeCollapsed.png" /> {{ f.path }}
 </a>
 </div>

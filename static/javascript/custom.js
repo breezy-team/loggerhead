@@ -341,14 +341,7 @@ $(function()
     $.each(refs, function(i, ref)
     {
       var li = $('<li/>');
-      if (ref.url)
-      {
-        li.append($('<a/>').attr({'href': ref.url, 'title': label(ref)}).text(label(ref)));
-      }
-      else
-      {
-        li.append($('<span/>').attr('title', 'Not in this branch').text(label(ref)));
-      }
+      li.append($('<a/>').attr({'href': ref.url, 'title': label(ref)}).text(label(ref)));
       if (current(ref))
       {
         li.addClass('current');

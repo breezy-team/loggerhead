@@ -288,6 +288,15 @@ impl History {
         })
     }
 
+    /// How to refer to `revid` in text and URLs: by its revno, or by
+    /// the revision id itself when it is not in this branch.
+    pub fn revno_or_revid(&self, revid: &RevisionId) -> String {
+        match self.whole.index.get(revid) {
+            Some(&i) => self.whole.entries[i].revno.clone(),
+            None => revid.as_str().to_string(),
+        }
+    }
+
     pub fn has_revisions(&self) -> bool {
         !self.last_revid.is_null()
     }
@@ -352,6 +361,20 @@ impl History {
         out
     }
 
+    /// The first parent of `revid`, which need not be in this branch,
+    /// or the null revision if it has no parents.
+    pub fn first_parent(
+        &self,
+        branch: &dyn Branch,
+        revid: &RevisionId,
+    ) -> Result<RevisionId, AppError> {
+        let parents = match self.whole.index.get(revid) {
+            Some(&i) => self.whole.entries[i].parents.clone(),
+            None => branch.repository().get_revision(revid)?.parent_ids,
+        };
+        Ok(parents.into_iter().next().unwrap_or_else(RevisionId::null))
+    }
+
     /// Compute the per-file change list between `revid` and its first
     /// parent, using breezy's `InterTree.compare()`. For root commits the
     /// source tree is the null tree, so everything shows up as added.
@@ -360,13 +383,7 @@ impl History {
         branch: &dyn Branch,
         revid: &RevisionId,
     ) -> Result<Vec<FileChange>, AppError> {
-        let parents = self
-            .whole
-            .index
-            .get(revid)
-            .map(|&i| self.whole.entries[i].parents.clone())
-            .unwrap_or_default();
-        let base = parents.first().cloned().unwrap_or_else(RevisionId::null);
+        let base = self.first_parent(branch, revid)?;
         self.file_changes_between(branch, &base, revid)
     }
 

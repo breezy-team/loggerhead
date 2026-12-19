@@ -7,7 +7,6 @@ use axum::response::{IntoResponse, Response};
 use breezyshim::branch::Branch;
 use breezyshim::diff::show_diff_trees_with;
 use breezyshim::repository::Repository;
-use breezyshim::revisionid::RevisionId;
 use serde::Deserialize;
 
 use crate::app::AppState;
@@ -59,20 +58,7 @@ async fn render_diff(
                 Some(enc) => history
                     .fix_revid(&enc)
                     .ok_or_else(|| AppError::NotFound(format!("no revision {enc}")))?,
-                None => {
-                    // Default to new's first parent, or NULL_REVISION for root commits.
-                    let entry_idx = history
-                        .whole
-                        .index
-                        .get(&new_revid)
-                        .copied()
-                        .ok_or_else(|| AppError::NotFound("new revision not in branch".into()))?;
-                    history.whole.entries[entry_idx]
-                        .parents
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(RevisionId::null)
-                }
+                None => history.first_parent(&branch, &new_revid)?,
             };
 
             let repo = branch.repository();

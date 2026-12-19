@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}{{ nick }}{% endblock %}
+{% block menu %}{% endblock %}
+
+{% block heading %}
+<div id="breadcrumbs">
+<span class="breadcrumb"><a href="{{ url_prefix }}/">{{ nick }}</a></span>
+</div>
+{% endblock %}
+
+{% block content %}
+<p>
+{% match listing.default_branch %}
+{% when Some with (name) %}
+The default branch, <code>{{ name }}</code>, has no revisions.
+{% when None %}
+The default branch has no revisions.
+{% endmatch %}
+</p>
+<table id="logentries">
+{% if !listing.branches.is_empty() %}
+<tr class="logheader">
+<th class="summarycell">Branch</th>
+<th class="datecell">Last committer</th>
+<th class="datecell">Last revision</th>
+</tr>
+{% for e in listing.branches %}
+{% include "refs_row.html" %}
+{% endfor %}
+{% endif %}
+{% if !listing.tags.is_empty() %}
+<tr class="logheader">
+<th class="summarycell">Tag</th>
+<th class="datecell">Committer</th>
+<th class="datecell">Revision</th>
+</tr>
+{% for e in listing.tags %}
+{% include "refs_row.html" %}
+{% endfor %}
+{% endif %}
+</table>
+{% endblock %}

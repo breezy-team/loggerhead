@@ -4,7 +4,7 @@
     {% for p in parents %}
     <li class="mfrom">
       <span class="revnolink">
-        <a href="{{ url_prefix }}/revision/{{ p.revno }}">{{ p.revno }}</a>
+        <a href="{{ url_prefix }}/revision/{{ p.revno|urlencode_strict }}">{{ p.revno }}</a>
       </span>
     </li>
     {% endfor %}

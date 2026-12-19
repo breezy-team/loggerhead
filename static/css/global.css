@@ -178,16 +178,12 @@ ul#menuTabs li a#on {
     margin: 6px 0 2px 0;
     font-weight: bold;
     }
-#refs-list li a,
-#refs-list li span {
+#refs-list li a {
     display: block;
     padding: 2px 4px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    }
-#refs-list li span {
-    color: #999;
     }
 #refs-list li.current a {
     font-weight: bold;

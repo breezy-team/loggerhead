@@ -58,8 +58,8 @@ pub struct AppState {
     pub base_url_prefix: String,
 }
 
-/// Characters that are percent-encoded in a branch name used as a
-/// single URL path segment. Notably includes `/`.
+/// Characters that are percent-encoded in a branch or tag name used as
+/// a single URL path segment. Notably includes `/`.
 const BRANCH_NAME_ENCODE_SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')
@@ -193,6 +193,25 @@ impl AppState {
         }
     }
 
+    /// URL that leads to the revision the tag `name` points at.
+    pub fn tag_url(&self, name: &str) -> String {
+        self.url(&format!(
+            "/+tag/{}",
+            percent_encoding::utf8_percent_encode(name, BRANCH_NAME_ENCODE_SET)
+        ))
+    }
+
+    /// URL of the page showing the revision `revid`.
+    pub fn revision_url(&self, revid: &RevisionId) -> String {
+        self.url(&format!(
+            "/revision/{}",
+            percent_encoding::utf8_percent_encode(
+                revid.as_str(),
+                percent_encoding::NON_ALPHANUMERIC
+            )
+        ))
+    }
+
     /// Fetch the whole-history for `branch`'s current tip, consulting the
     /// in-memory LRU and optional disk cache, computing + storing on miss.
     /// Must be called from a blocking context (holds the GIL).
@@ -238,14 +257,6 @@ fn request_base_url(headers: &HeaderMap, url_prefix: &str) -> String {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("http");
     format!("{scheme}://{host}{url_prefix}")
-}
-
-/// Permanent redirect to `/changes`, matching Python loggerhead's root
-/// behaviour (see `apps/branch.py::lookup_app`).
-async fn root_redirect(
-    axum::extract::State(state): axum::extract::State<Arc<AppState>>,
-) -> Redirect {
-    Redirect::permanent(&state.url("/changes"))
 }
 
 /// Trivial liveness probe, matching Python loggerhead's `/health`.
@@ -561,11 +572,10 @@ async fn favicon_redirect() -> Redirect {
 /// `build_directory_router` at each `/<branch>` nesting point.
 fn build_branch_router_inner(state: Arc<AppState>) -> Router {
     use crate::controllers::{
-        annotate, atom, changelog, diff, download, filediff, inventory, json, revision, revlog,
-        search, smart, view,
+        annotate, atom, changelog, diff, download, filediff, inventory, json, refs, revision,
+        revlog, search, smart, view,
     };
     let mut router = Router::new()
-        .route("/", get(root_redirect))
         .route("/health", get(health))
         .route("/.bzr/smart", post(smart::handle))
         .route("/changes", get(changelog::show))
@@ -608,6 +618,8 @@ fn build_branch_router_inner(state: Arc<AppState>) -> Router {
         // Added after the Last-Modified layer, which only knows about
         // the tip of this state's own branch: branches and tags change
         // without it moving.
+        .route("/", get(refs::show))
+        .route("/+tag/{name}", get(refs::tag))
         .route("/+json/refs", get(json::refs));
     if state.branch_name.is_none() {
         router = router
@@ -627,6 +639,8 @@ fn build_branch_router_inner(state: Arc<AppState>) -> Router {
 mod tests {
     use super::*;
     use crate::controllers::json::{collect_refs, BranchRef, RefsJson, TagRef};
+    use crate::controllers::refs::{collect_listing, RefEntry, RefListing, RevisionSummary};
+    use breezyshim::repository::Repository;
     use breezyshim::workingtree::WorkingTree;
 
     /// A git repository with branches `master` (two commits, tagged
@@ -669,6 +683,12 @@ mod tests {
         ))
     }
 
+    /// Point `HEAD` of the repository at `path` at a branch that does
+    /// not exist.
+    fn dangle_head(path: &std::path::Path) {
+        std::fs::write(path.join(".git/HEAD"), "ref: refs/heads/gone\n").unwrap();
+    }
+
     fn branch_refs(current: &str) -> Vec<BranchRef> {
         vec![
             BranchRef {
@@ -699,13 +719,13 @@ mod tests {
                         name: "v0".to_string(),
                         revid: one.as_str().to_string(),
                         revno: Some("1".to_string()),
-                        url: Some("/changes/1".to_string()),
+                        url: "/changes/1".to_string(),
                     },
                     TagRef {
                         name: "v1".to_string(),
                         revid: two.as_str().to_string(),
                         revno: Some("2".to_string()),
-                        url: Some("/changes/2".to_string()),
+                        url: "/changes/2".to_string(),
                     },
                 ],
             }
@@ -727,13 +747,13 @@ mod tests {
                         name: "v0".to_string(),
                         revid: one.as_str().to_string(),
                         revno: Some("1".to_string()),
-                        url: Some("/+branch/feature%2Fdev/changes/1".to_string()),
+                        url: "/+branch/feature%2Fdev/changes/1".to_string(),
                     },
                     TagRef {
                         name: "v1".to_string(),
                         revid: two.as_str().to_string(),
                         revno: None,
-                        url: None,
+                        url: "/+branch/feature%2Fdev/+tag/v1".to_string(),
                     },
                 ],
             }
@@ -765,6 +785,64 @@ mod tests {
         );
     }
 
+    #[test]
+    fn listing_of_dangling_head() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (one, two) = make_repo(tmp.path());
+        let state = make_state(tmp.path());
+        assert_eq!(collect_listing(&state).unwrap(), None);
+
+        dangle_head(tmp.path());
+        let repo = state.open_branch().unwrap().repository();
+        let revision_summary = |revid: &RevisionId| {
+            let rev = repo.get_revision(revid).unwrap();
+            Some(RevisionSummary {
+                committer: "Joe Tester".to_string(),
+                timestamp: rev.timestamp,
+                timezone: rev.timezone,
+            })
+        };
+        assert_eq!(
+            collect_listing(&state).unwrap(),
+            Some(RefListing {
+                default_branch: Some("gone".to_string()),
+                branches: vec![
+                    RefEntry {
+                        name: "feature/dev".to_string(),
+                        url: "/+branch/feature%2Fdev/changes".to_string(),
+                        revision: revision_summary(&one),
+                    },
+                    RefEntry {
+                        name: "master".to_string(),
+                        url: "/+branch/master/changes".to_string(),
+                        revision: revision_summary(&two),
+                    },
+                ],
+                tags: vec![
+                    RefEntry {
+                        name: "v0".to_string(),
+                        url: "/+tag/v0".to_string(),
+                        revision: revision_summary(&one),
+                    },
+                    RefEntry {
+                        name: "v1".to_string(),
+                        url: "/+tag/v1".to_string(),
+                        revision: revision_summary(&two),
+                    },
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn no_listing_for_empty_repository() {
+        breezyshim::init();
+        let tmp = tempfile::tempdir().unwrap();
+        let url = url::Url::from_directory_path(tmp.path()).unwrap();
+        breezyshim::controldir::create_branch_convenience_as_generic(&url, None, "git").unwrap();
+        assert_eq!(collect_listing(&make_state(tmp.path())).unwrap(), None);
+    }
+
     async fn get(router: &Router, uri: &str) -> Response {
         let req = Request::builder()
             .uri(uri)
@@ -772,6 +850,38 @@ mod tests {
             .body(axum::body::Body::empty())
             .unwrap();
         router.clone().oneshot(req).await.unwrap()
+    }
+
+    /// Fetch the page at `uri`, which must be served successfully, and
+    /// parse it.
+    async fn get_html(router: &Router, uri: &str) -> scraper::Html {
+        let resp = get(router, uri).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        scraper::Html::parse_document(std::str::from_utf8(&body).unwrap())
+    }
+
+    /// Text of each element matching the CSS `selector`.
+    fn texts(page: &scraper::Html, selector: &str) -> Vec<String> {
+        let selector = scraper::Selector::parse(selector).unwrap();
+        page.select(&selector)
+            .map(|e| e.text().collect::<String>().trim().to_string())
+            .collect()
+    }
+
+    /// Target and text of each link matching the CSS `selector`.
+    fn links(page: &scraper::Html, selector: &str) -> Vec<(String, String)> {
+        let selector = scraper::Selector::parse(selector).unwrap();
+        page.select(&selector)
+            .map(|e| {
+                (
+                    e.value().attr("href").unwrap().to_string(),
+                    e.text().collect::<String>().trim().to_string(),
+                )
+            })
+            .collect()
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -784,7 +894,7 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
 
         let resp = get(&router, "/+branch/feature%2Fdev").await;
-        assert_eq!(resp.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(
             resp.headers().get(header::LOCATION).unwrap(),
             "/+branch/feature%2Fdev/changes"
@@ -799,20 +909,92 @@ mod tests {
         let resp = get(&router, "/+branch/missing/changes").await;
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 
-        let resp = get(&router, "/+branch/feature%2Fdev/changes").await;
-        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let body = String::from_utf8(body.to_vec()).unwrap();
-        let hint = body.lines().find(|l| l.starts_with("<code>")).unwrap();
+        let page = get_html(&router, "/+branch/feature%2Fdev/changes").await;
         assert_eq!(
-            hint,
-            "<code>git clone http://localhost -b feature/dev</code>"
+            texts(&page, "#branch-info code"),
+            vec!["git clone http://localhost -b feature/dev"]
         );
 
         // Colocated branches are not nested.
         let resp = get(&router, "/+branch/master/+branch/master/changes").await;
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn revision_outside_branch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_one, two) = make_repo(tmp.path());
+        let state = make_state(tmp.path());
+        let router = build_router(state.clone());
+        // Only master has the second revision, tagged v1.
+        let dev = "/+branch/feature%2Fdev";
+        let revision_url = format!("{dev}{}", state.revision_url(&two));
+
+        let resp = get(&router, &format!("{dev}/+tag/v1")).await;
+        assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(
+            resp.headers().get(header::LOCATION).unwrap(),
+            revision_url.as_str()
+        );
+        let resp = get(&router, &format!("{dev}/+tag/missing")).await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+        let page = get_html(&router, &revision_url).await;
+        assert_eq!(
+            texts(&page, "#loggerheadCont > h1"),
+            vec![format!("Viewing all changes in revision {}.", two.as_str())]
+        );
+        // The parent is in the branch, so it goes by its revno.
+        assert_eq!(
+            links(&page, "li.parent a"),
+            vec![(
+                "/+branch/feature%2Fdev/revision/1".to_string(),
+                "1".to_string()
+            )]
+        );
+
+        let resp = get(&router, &format!("{dev}/+json/revision/{}", two.as_str())).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        for page in ["diff", "+revlog", "files"] {
+            let resp = get(&router, &format!("{dev}/{page}/{}", two.as_str())).await;
+            assert_eq!(resp.status(), StatusCode::OK, "{page}");
+        }
+
+        let resp = get(
+            &router,
+            &format!("{dev}/revision/git-v1:{}", "0".repeat(40)),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn front_page() {
+        let tmp = tempfile::tempdir().unwrap();
+        make_repo(tmp.path());
+        let router = build_router(make_state(tmp.path()));
+
+        let resp = get(&router, "/").await;
+        assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(resp.headers().get(header::LOCATION).unwrap(), "/changes");
+
+        dangle_head(tmp.path());
+        let page = get_html(&router, "/").await;
+        assert_eq!(
+            texts(&page, "#logentries th.summarycell"),
+            vec!["Branch", "Tag"]
+        );
+        let link = |href: &str, text: &str| (href.to_string(), text.to_string());
+        assert_eq!(
+            links(&page, "#logentries td.summcell a"),
+            vec![
+                link("/+branch/feature%2Fdev/changes", "feature/dev"),
+                link("/+branch/master/changes", "master"),
+                link("/+tag/v0", "v0"),
+                link("/+tag/v1", "v1"),
+            ]
+        );
     }
 
     #[test]

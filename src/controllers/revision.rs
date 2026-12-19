@@ -40,6 +40,10 @@ struct RevisionTemplate {
     fileview_active: bool,
     url_prefix: String,
     // page-specific
+    /// Whether the revision is in the history of this branch.
+    in_branch: bool,
+    /// The revno, or the revision id if the revision is not in this
+    /// branch.
     revno: String,
     revid_hex: String,
     author: String,
@@ -127,9 +131,10 @@ async fn render(state: Arc<AppState>, idref: String, q: RevisionQuery) -> AppRes
 
     let state2 = state.clone();
     let compare_ref = q.compare_revid.clone();
-    let (current_ref, nick, change, file_changes, compare_revno): (
+    let (current_ref, nick, in_branch, change, file_changes, compare_revno): (
         Option<CurrentRef>,
         String,
+        bool,
         Change,
         Vec<FileChange>,
         Option<String>,
@@ -141,16 +146,17 @@ async fn render(state: Arc<AppState>, idref: String, q: RevisionQuery) -> AppRes
         let revid = history
             .fix_revid(&idref)
             .ok_or_else(|| AppError::NotFound(format!("no revision {idref}")))?;
-        if !history.whole.index.contains_key(&revid) {
-            return Err(AppError::NotFound(format!(
-                "revision {idref} not in branch"
-            )));
-        }
         let changes = history.get_changes(&branch, std::slice::from_ref(&revid))?;
-        let change = changes
+        let mut change = changes
             .into_iter()
             .next()
             .ok_or_else(|| AppError::NotFound("revision data missing".into()))?;
+        // Any revision in the repository can be shown, not just those
+        // in this branch. The others have no revno to go by.
+        change.revno = history.revno_or_revid(&revid);
+        for (parent, revno) in &mut change.parents {
+            *revno = history.revno_or_revid(parent);
+        }
 
         let (file_changes, compare_revno) = match compare_ref.as_deref() {
             Some(cr) => {
@@ -158,13 +164,14 @@ async fn render(state: Arc<AppState>, idref: String, q: RevisionQuery) -> AppRes
                     .fix_revid(cr)
                     .ok_or_else(|| AppError::NotFound(format!("no revision {cr}")))?;
                 let diffs = history.file_changes_between(&branch, &base, &revid)?;
-                (diffs, Some(history.whole.get_revno(&base)))
+                (diffs, Some(history.revno_or_revid(&base)))
             }
             None => (history.get_file_changes(&branch, &revid)?, None),
         };
         Ok::<_, AppError>((
             history.current_ref(&revid),
             history.nick,
+            history.whole.index.contains_key(&revid),
             change,
             file_changes,
             compare_revno,
@@ -265,6 +272,7 @@ async fn render(state: Arc<AppState>, idref: String, q: RevisionQuery) -> AppRes
         current_ref,
         fileview_active: false,
         url_prefix: state.url_prefix.clone(),
+        in_branch,
         revno: change.revno,
         revid_hex: String::from_utf8_lossy(change.revid.as_bytes()).into_owned(),
         author: hide_email(&change.committer),
