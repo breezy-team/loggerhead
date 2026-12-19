@@ -43,17 +43,17 @@ pub(crate) struct RefEntry {
     pub name: String,
     pub url: String,
     /// `None` if the ref points at a revision that is not present.
-    pub last_commit: Option<LastCommit>,
+    pub revision: Option<RevisionSummary>,
 }
 
 #[derive(Debug, PartialEq)]
-pub(crate) struct LastCommit {
+pub(crate) struct RevisionSummary {
     pub committer: String,
     pub timestamp: f64,
     pub timezone: i32,
 }
 
-impl LastCommit {
+impl RevisionSummary {
     fn utc_iso(&self) -> String {
         utc_iso(self.timestamp, self.timezone)
     }
@@ -63,12 +63,15 @@ impl LastCommit {
     }
 }
 
-fn last_commit(repo: &dyn Repository, revid: &RevisionId) -> AppResult<Option<LastCommit>> {
+fn revision_summary(
+    repo: &dyn Repository,
+    revid: &RevisionId,
+) -> AppResult<Option<RevisionSummary>> {
     if revid.is_null() {
         return Ok(None);
     }
     match repo.get_revision(revid) {
-        Ok(rev) => Ok(Some(LastCommit {
+        Ok(rev) => Ok(Some(RevisionSummary {
             committer: hide_email(&rev.committer),
             timestamp: rev.timestamp,
             timezone: rev.timezone,
@@ -98,7 +101,7 @@ pub(crate) fn collect_listing(state: &AppState) -> AppResult<Option<RefListing>>
         let branch = crate::breezy::open_colocated_branch(&state.root, &name)?;
         branches.push(RefEntry {
             url: format!("{}/changes", state.colocated_url_prefix(&name)),
-            last_commit: last_commit(&repo, &branch.last_revision())?,
+            revision: revision_summary(&repo, &branch.last_revision())?,
             name,
         });
     }
@@ -110,7 +113,7 @@ pub(crate) fn collect_listing(state: &AppState) -> AppResult<Option<RefListing>>
         .map(|(name, revid)| {
             Ok(RefEntry {
                 url: state.tag_url(&name),
-                last_commit: last_commit(&repo, &revid)?,
+                revision: revision_summary(&repo, &revid)?,
                 name,
             })
         })

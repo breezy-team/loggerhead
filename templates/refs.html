@@ -22,7 +22,7 @@ The default branch has no revisions.
 <tr class="logheader">
 <th class="summarycell">Branch</th>
 <th class="datecell">Last committer</th>
-<th class="datecell">Last commit</th>
+<th class="datecell">Last revision</th>
 </tr>
 {% for e in listing.branches %}
 {% include "refs_row.html" %}
@@ -32,7 +32,7 @@ The default branch has no revisions.
 <tr class="logheader">
 <th class="summarycell">Tag</th>
 <th class="datecell">Committer</th>
-<th class="datecell">Commit</th>
+<th class="datecell">Revision</th>
 </tr>
 {% for e in listing.tags %}
 {% include "refs_row.html" %}

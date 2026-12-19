@@ -639,7 +639,7 @@ fn build_branch_router_inner(state: Arc<AppState>) -> Router {
 mod tests {
     use super::*;
     use crate::controllers::json::{collect_refs, BranchRef, RefsJson, TagRef};
-    use crate::controllers::refs::{collect_listing, LastCommit, RefEntry, RefListing};
+    use crate::controllers::refs::{collect_listing, RefEntry, RefListing, RevisionSummary};
     use breezyshim::repository::Repository;
     use breezyshim::workingtree::WorkingTree;
 
@@ -794,9 +794,9 @@ mod tests {
 
         dangle_head(tmp.path());
         let repo = state.open_branch().unwrap().repository();
-        let last_commit = |revid: &RevisionId| {
+        let revision_summary = |revid: &RevisionId| {
             let rev = repo.get_revision(revid).unwrap();
-            Some(LastCommit {
+            Some(RevisionSummary {
                 committer: "Joe Tester".to_string(),
                 timestamp: rev.timestamp,
                 timezone: rev.timezone,
@@ -810,24 +810,24 @@ mod tests {
                     RefEntry {
                         name: "feature/dev".to_string(),
                         url: "/+branch/feature%2Fdev/changes".to_string(),
-                        last_commit: last_commit(&one),
+                        revision: revision_summary(&one),
                     },
                     RefEntry {
                         name: "master".to_string(),
                         url: "/+branch/master/changes".to_string(),
-                        last_commit: last_commit(&two),
+                        revision: revision_summary(&two),
                     },
                 ],
                 tags: vec![
                     RefEntry {
                         name: "v0".to_string(),
                         url: "/+tag/v0".to_string(),
-                        last_commit: last_commit(&one),
+                        revision: revision_summary(&one),
                     },
                     RefEntry {
                         name: "v1".to_string(),
                         url: "/+tag/v1".to_string(),
-                        last_commit: last_commit(&two),
+                        revision: revision_summary(&two),
                     },
                 ],
             })
@@ -899,7 +899,7 @@ mod tests {
         let (_one, two) = make_repo(tmp.path());
         let state = make_state(tmp.path());
         let router = build_router(state.clone());
-        // Only master has the second commit, tagged v1.
+        // Only master has the second revision, tagged v1.
         let dev = "/+branch/feature%2Fdev";
         let revision_url = format!("{dev}{}", state.revision_url(&two));
 
