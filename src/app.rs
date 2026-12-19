@@ -852,6 +852,38 @@ mod tests {
         router.clone().oneshot(req).await.unwrap()
     }
 
+    /// Fetch the page at `uri`, which must be served successfully, and
+    /// parse it.
+    async fn get_html(router: &Router, uri: &str) -> scraper::Html {
+        let resp = get(router, uri).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        scraper::Html::parse_document(std::str::from_utf8(&body).unwrap())
+    }
+
+    /// Text of each element matching the CSS `selector`.
+    fn texts(page: &scraper::Html, selector: &str) -> Vec<String> {
+        let selector = scraper::Selector::parse(selector).unwrap();
+        page.select(&selector)
+            .map(|e| e.text().collect::<String>().trim().to_string())
+            .collect()
+    }
+
+    /// Target and text of each link matching the CSS `selector`.
+    fn links(page: &scraper::Html, selector: &str) -> Vec<(String, String)> {
+        let selector = scraper::Selector::parse(selector).unwrap();
+        page.select(&selector)
+            .map(|e| {
+                (
+                    e.value().attr("href").unwrap().to_string(),
+                    e.text().collect::<String>().trim().to_string(),
+                )
+            })
+            .collect()
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn colocated_branch_routes() {
         let tmp = tempfile::tempdir().unwrap();
@@ -877,15 +909,10 @@ mod tests {
         let resp = get(&router, "/+branch/missing/changes").await;
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 
-        let resp = get(&router, "/+branch/feature%2Fdev/changes").await;
-        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let body = String::from_utf8(body.to_vec()).unwrap();
-        let hint = body.lines().find(|l| l.starts_with("<code>")).unwrap();
+        let page = get_html(&router, "/+branch/feature%2Fdev/changes").await;
         assert_eq!(
-            hint,
-            "<code>git clone http://localhost -b feature/dev</code>"
+            texts(&page, "#branch-info code"),
+            vec!["git clone http://localhost -b feature/dev"]
         );
 
         // Colocated branches are not nested.
@@ -912,22 +939,18 @@ mod tests {
         let resp = get(&router, &format!("{dev}/+tag/missing")).await;
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 
-        let resp = get(&router, &revision_url).await;
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let body = String::from_utf8(body.to_vec()).unwrap();
-        let heading = body.lines().find(|l| l.starts_with("<h1>")).unwrap();
+        let page = get_html(&router, &revision_url).await;
         assert_eq!(
-            heading,
-            format!("<h1>Viewing all changes in revision {}.</h1>", two.as_str())
+            texts(&page, "#loggerheadCont > h1"),
+            vec![format!("Viewing all changes in revision {}.", two.as_str())]
         );
         // The parent is in the branch, so it goes by its revno.
-        let parent = body.lines().find(|l| l.contains(">1</a>")).unwrap().trim();
         assert_eq!(
-            parent,
-            "<a href=\"/+branch/feature%2Fdev/revision/1\">1</a>"
+            links(&page, "li.parent a"),
+            vec![(
+                "/+branch/feature%2Fdev/revision/1".to_string(),
+                "1".to_string()
+            )]
         );
 
         let resp = get(&router, &format!("{dev}/+json/revision/{}", two.as_str())).await;
@@ -957,23 +980,19 @@ mod tests {
         assert_eq!(resp.headers().get(header::LOCATION).unwrap(), "/changes");
 
         dangle_head(tmp.path());
-        let resp = get(&router, "/").await;
-        assert_eq!(resp.status(), StatusCode::OK);
-        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let body = String::from_utf8(body.to_vec()).unwrap();
-        let links: Vec<&str> = body
-            .lines()
-            .filter(|l| l.starts_with("<td class=\"summcell\">"))
-            .collect();
+        let page = get_html(&router, "/").await;
         assert_eq!(
-            links,
+            texts(&page, "#logentries th.summarycell"),
+            vec!["Branch", "Tag"]
+        );
+        let link = |href: &str, text: &str| (href.to_string(), text.to_string());
+        assert_eq!(
+            links(&page, "#logentries td.summcell a"),
             vec![
-                "<td class=\"summcell\"><a class=\"link\" href=\"/+branch/feature%2Fdev/changes\">feature/dev</a></td>",
-                "<td class=\"summcell\"><a class=\"link\" href=\"/+branch/master/changes\">master</a></td>",
-                "<td class=\"summcell\"><a class=\"link\" href=\"/+tag/v0\">v0</a></td>",
-                "<td class=\"summcell\"><a class=\"link\" href=\"/+tag/v1\">v1</a></td>",
+                link("/+branch/feature%2Fdev/changes", "feature/dev"),
+                link("/+branch/master/changes", "master"),
+                link("/+tag/v0", "v0"),
+                link("/+tag/v1", "v1"),
             ]
         );
     }
