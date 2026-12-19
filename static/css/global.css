@@ -140,6 +140,59 @@ ul#menuTabs li a#on {
     border-radius: 5px;
     }
 
+/* Branch and tag switcher */
+#refs-menu,
+#search-box {
+    float: right;
+    margin: 12px 1% 0 0;
+    }
+#refs-menu {
+    position: relative;
+    }
+#refs-menu summary {
+    cursor: pointer;
+    padding: 3px 6px;
+    border: 1px solid #ccc;
+    border-radius: 5px;
+    background-color: #f3f3f3;
+    }
+#refs-panel {
+    position: absolute;
+    right: 0;
+    z-index: 10;
+    width: 22em;
+    max-width: 90vw;
+    box-sizing: border-box;
+    max-height: 24em;
+    overflow-y: auto;
+    padding: 6px;
+    border: 1px solid #ccc;
+    border-radius: 5px;
+    background-color: #fff;
+    }
+#refs-filter {
+    width: 100%;
+    box-sizing: border-box;
+    }
+#refs-list h4 {
+    margin: 6px 0 2px 0;
+    font-weight: bold;
+    }
+#refs-list li a,
+#refs-list li span {
+    display: block;
+    padding: 2px 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    }
+#refs-list li span {
+    color: #999;
+    }
+#refs-list li.current a {
+    font-weight: bold;
+    }
+
 /* Sub-menu Tabs */
 ul#submenuTabs {
     height: 24px;

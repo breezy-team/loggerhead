@@ -11,7 +11,6 @@ use breezyshim::revisionid::RevisionId;
 use serde::Deserialize;
 
 use crate::app::AppState;
-use crate::breezy::open_branch;
 use crate::history::History;
 use crate::util::errors::{AppError, AppResult};
 
@@ -48,7 +47,7 @@ async fn render_diff(
 ) -> AppResult<Response> {
     let (diff_bytes, revno_new, revno_old) =
         tokio::task::spawn_blocking(move || -> AppResult<_> {
-            let branch = open_branch(&state.root)?;
+            let branch = state.open_branch()?;
             let _lock = branch.lock_read()?;
             let whole = state.load_whole_history(&branch)?;
             let history = History::from_whole(&branch, (*whole).clone())?;

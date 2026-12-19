@@ -11,7 +11,6 @@ use percent_encoding::percent_decode_str;
 use similar::{ChangeTag, TextDiff};
 
 use crate::app::AppState;
-use crate::breezy::open_branch;
 use crate::util::errors::{AppError, AppResult};
 
 #[derive(Template)]
@@ -50,7 +49,7 @@ pub async fn show(
         .into_owned();
 
     let (old_lines, new_lines) = tokio::task::spawn_blocking(move || -> AppResult<_> {
-        let branch = open_branch(&state.root)?;
+        let branch = state.open_branch()?;
         let _lock = branch.lock_read()?;
         let repo = branch.repository();
         let new_tree = repo.revision_tree(&new_revid)?;

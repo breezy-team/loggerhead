@@ -12,8 +12,7 @@ use breezyshim::tree::{Kind, Tree};
 use serde::Deserialize;
 
 use crate::app::AppState;
-use crate::breezy::open_branch;
-use crate::history::{Change, History};
+use crate::history::{Change, CurrentRef, History};
 use crate::util::errors::{AppError, AppResult};
 use crate::util::fmt::{approximate_date, hide_email, utc_iso};
 
@@ -54,6 +53,7 @@ struct InventoryTemplate {
     nick: String,
     clone_command: &'static str,
     clone_url: String,
+    current_ref: Option<CurrentRef>,
     fileview_active: bool,
     url_prefix: String,
     // page
@@ -154,6 +154,7 @@ async fn render(
     let state_for_tmpl = state.clone();
     let sort_for_tmpl = Sort::from_str(q.sort.as_deref()).as_str().to_string();
     let (
+        current_ref,
         nick,
         clone_command,
         public_branch,
@@ -165,7 +166,7 @@ async fn render(
         parent_path,
         normalized,
     ) = tokio::task::spawn_blocking(move || -> AppResult<_> {
-        let branch = open_branch(&state.root)?;
+        let branch = state.open_branch()?;
         let _lock = branch.lock_read()?;
         let whole = state.load_whole_history(&branch)?;
         let history = History::from_whole(&branch, (*whole).clone())?;
@@ -323,6 +324,7 @@ async fn render(
         };
         let revid_hex = String::from_utf8_lossy(revid.as_bytes()).into_owned();
         Ok::<_, AppError>((
+            history.current_ref(&revid),
             history.nick,
             history.clone_command,
             history.public_branch,
@@ -356,7 +358,9 @@ async fn render(
     let tmpl = InventoryTemplate {
         nick,
         clone_command,
-        clone_url: public_branch.unwrap_or_else(|| state_for_tmpl.base_url(&headers)),
+        clone_url: public_branch
+            .unwrap_or_else(|| state_for_tmpl.clone_url(&headers, clone_command)),
+        current_ref,
         fileview_active: true,
         url_prefix: state_for_tmpl.url_prefix.clone(),
         revno,

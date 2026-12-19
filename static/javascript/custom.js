@@ -320,3 +320,95 @@ $(function() {
         display_privacy_notification();
     }
 });
+
+$(function()
+{
+  var menu = $('#refs-menu');
+  if (menu.length == 0)
+  {
+    return;
+  }
+  var loaded = false;
+
+  function add_section(list, title, refs, label, current)
+  {
+    if (refs.length == 0)
+    {
+      return;
+    }
+    var section = $('<div class="refs-section"/>').append($('<h4/>').text(title));
+    var ul = $('<ul/>');
+    $.each(refs, function(i, ref)
+    {
+      var li = $('<li/>');
+      if (ref.url)
+      {
+        li.append($('<a/>').attr({'href': ref.url, 'title': label(ref)}).text(label(ref)));
+      }
+      else
+      {
+        li.append($('<span/>').attr('title', 'Not in this branch').text(label(ref)));
+      }
+      if (current(ref))
+      {
+        li.addClass('current');
+      }
+      ul.append(li);
+    });
+    list.append(section.append(ul));
+  }
+
+  function show_refs(data)
+  {
+    var list = $('#refs-list').empty();
+    var tag = menu.attr('data-tag');
+    add_section(list, 'Branches', data.branches, function(b)
+    {
+      return b.name === null ? '(default)' : b.name;
+    }, function(b) { return b.current && tag === undefined; });
+    add_section(list, 'Tags', data.tags, function(t) { return t.name; },
+                function(t) { return tag === t.name; });
+    if (data.branches.length == 0 && data.tags.length == 0)
+    {
+      list.text('No other branches or tags.');
+    }
+    apply_filter();
+  }
+
+  menu.on('toggle', function()
+  {
+    if (!menu.prop('open'))
+    {
+      return;
+    }
+    $('#refs-filter').trigger('focus');
+    if (loaded)
+    {
+      return;
+    }
+    loaded = true;
+    $.getJSON(menu.data('url')).done(show_refs).fail(function()
+    {
+      loaded = false;
+      $('#refs-list').text('Could not load branches and tags.');
+    });
+  });
+
+  function apply_filter()
+  {
+    var needle = $('#refs-filter').val().toLowerCase();
+    $('#refs-list .refs-section').each(function()
+    {
+      var matches = 0;
+      $(this).find('li').each(function()
+      {
+        var match = $(this).text().toLowerCase().indexOf(needle) != -1;
+        $(this).toggle(match);
+        matches += match ? 1 : 0;
+      });
+      $(this).toggle(matches > 0);
+    });
+  }
+
+  $('#refs-filter').on('input', apply_filter);
+});

@@ -16,7 +16,6 @@ use breezyshim::branch::Branch;
 use breezyshim::transport::{get_transport, Transport};
 
 use crate::app::AppState;
-use crate::breezy::open_branch;
 use crate::smart::run_exchange;
 use crate::util::errors::{AppError, AppResult};
 
@@ -34,7 +33,7 @@ fn readonly(transport: &Transport) -> AppResult<Transport> {
 /// used as the jail root so clients can't reach outside the branch.
 pub async fn handle(State(state): State<Arc<AppState>>, body: Bytes) -> AppResult<Response> {
     let response_bytes = tokio::task::spawn_blocking(move || -> AppResult<Vec<u8>> {
-        let branch = open_branch(&state.root)?;
+        let branch = state.open_branch()?;
         let jail = branch.user_transport();
         let backing = readonly(&jail)?;
         run_exchange(&backing, &jail, Some("."), &body).map_err(|e| AppError::Other(e.to_string()))

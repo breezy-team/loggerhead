@@ -8,7 +8,6 @@ use breezyshim::branch::Branch;
 use chrono::{DateTime, Utc};
 
 use crate::app::AppState;
-use crate::breezy::open_branch;
 use crate::history::{Change, History};
 use crate::util::errors::{AppError, AppResult};
 use crate::util::fmt::hide_email;
@@ -25,7 +24,7 @@ pub async fn show(State(state): State<Arc<AppState>>, headers: HeaderMap) -> App
     let base = state.base_url(&headers);
 
     let (nick, entries) = tokio::task::spawn_blocking(move || -> AppResult<_> {
-        let branch = open_branch(&state.root)?;
+        let branch = state.open_branch()?;
         let _lock = branch.lock_read()?;
         let whole = state.load_whole_history(&branch)?;
         let history = History::from_whole(&branch, (*whole).clone())?;
