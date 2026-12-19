@@ -1,0 +1,11 @@
+<tr class="{% if loop.index0 % 2 == 0 %}blueRow0{% else %}blueRow1{% endif %}">
+<td class="summcell">{% match e.url %}{% when Some with (url) %}<a class="link" href="{{ url }}">{{ e.name }}</a>{% when None %}{{ e.name }}{% endmatch %}</td>
+{% match e.last_commit %}
+{% when Some with (c) %}
+<td class="date">{{ c.committer }}</td>
+<td class="date"><span title="{{ c.utc_iso() }}">{{ c.relative_date() }}</span></td>
+{% when None %}
+<td class="date"></td>
+<td class="date"></td>
+{% endmatch %}
+</tr>
