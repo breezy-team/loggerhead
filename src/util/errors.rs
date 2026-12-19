@@ -79,6 +79,11 @@ pub type AppResult<T> = Result<T, AppError>;
 
 impl From<breezyshim::error::Error> for AppError {
     fn from(e: breezyshim::error::Error) -> Self {
-        AppError::Breezy(Box::new(e))
+        match e {
+            breezyshim::error::Error::NoSuchRevision(revid) => {
+                AppError::NotFound(format!("no revision {revid}"))
+            }
+            e => AppError::Breezy(Box::new(e)),
+        }
     }
 }

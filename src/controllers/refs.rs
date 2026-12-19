@@ -1,19 +1,19 @@
 //! The front page of a branch: normally a redirect to its changes, but
 //! a list of the other branches and tags when the default branch has no
 //! revisions, e.g. a Git `HEAD` that points at a branch that does not
-//! exist.
+//! exist. Also `/+tag/<name>`, which leads to a tagged revision.
 
 use std::sync::Arc;
 
 use askama::Template;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use breezyshim::branch::Branch;
 use breezyshim::repository::Repository;
 use breezyshim::revisionid::RevisionId;
 
 use crate::app::AppState;
-use crate::util::errors::AppResult;
+use crate::util::errors::{AppError, AppResult};
 use crate::util::fmt::{approximate_date, hide_email, utc_iso};
 
 #[derive(Template)]
@@ -41,9 +41,7 @@ pub(crate) struct RefListing {
 #[derive(Debug, PartialEq)]
 pub(crate) struct RefEntry {
     pub name: String,
-    /// Where to view this ref. `None` for tags, which can only be
-    /// viewed through a branch that contains them.
-    pub url: Option<String>,
+    pub url: String,
     /// `None` if the ref points at a revision that is not present.
     pub last_commit: Option<LastCommit>,
 }
@@ -99,7 +97,7 @@ pub(crate) fn collect_listing(state: &AppState) -> AppResult<Option<RefListing>>
         }
         let branch = crate::breezy::open_colocated_branch(&state.root, &name)?;
         branches.push(RefEntry {
-            url: Some(format!("{}/changes", state.colocated_url_prefix(&name))),
+            url: format!("{}/changes", state.colocated_url_prefix(&name)),
             last_commit: last_commit(&repo, &branch.last_revision())?,
             name,
         });
@@ -111,9 +109,9 @@ pub(crate) fn collect_listing(state: &AppState) -> AppResult<Option<RefListing>>
         .into_iter()
         .map(|(name, revid)| {
             Ok(RefEntry {
-                name,
-                url: None,
+                url: state.tag_url(&name),
                 last_commit: last_commit(&repo, &revid)?,
+                name,
             })
         })
         .collect::<AppResult<Vec<_>>>()?;
@@ -152,4 +150,25 @@ pub async fn show(State(state): State<Arc<AppState>>) -> AppResult<Response> {
     }
     // Not permanent: the listing shows up here once the branch is empty.
     Ok(Redirect::temporary(&state.url("/changes")).into_response())
+}
+
+/// `GET /+tag/:name`: the revision that the tag `name` points at.
+pub async fn tag(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> AppResult<Redirect> {
+    let state2 = state.clone();
+    let revid = tokio::task::spawn_blocking(move || -> AppResult<RevisionId> {
+        let branch = state2.open_branch()?;
+        let _lock = branch.lock_read()?;
+        match branch.tags()?.lookup_tag(&name) {
+            Ok(revid) => Ok(revid),
+            Err(breezyshim::error::Error::NoSuchTag(_)) => {
+                Err(AppError::NotFound(format!("no tag named {name}")))
+            }
+            Err(e) => Err(e.into()),
+        }
+    })
+    .await??;
+    Ok(Redirect::temporary(&state.revision_url(&revid)))
 }

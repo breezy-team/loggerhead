@@ -9,6 +9,11 @@ What's changed in loggerhead?
       Git repository points at a branch that does not exist.
       (Jelmer Vernooĳ)
 
+    - Show any revision in the repository by its revision id, not just
+      those in the history of the branch being viewed. Tags are
+      available as ``/+tag/<name>``, which leads to the tagged revision.
+      (Jelmer Vernooĳ)
+
 3.2.0 [19Dec2026]
 -----------------
 

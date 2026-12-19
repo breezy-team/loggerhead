@@ -214,11 +214,6 @@ pub async fn revision(
         let revid = history
             .fix_revid(&idref)
             .ok_or_else(|| AppError::NotFound(format!("no revision {idref}")))?;
-        if !history.whole.index.contains_key(&revid) {
-            return Err(AppError::NotFound(format!(
-                "revision {idref} not in branch"
-            )));
-        }
         let change = history
             .get_changes(&branch, std::slice::from_ref(&revid))?
             .into_iter()
@@ -538,10 +533,10 @@ pub struct BranchRef {
 pub struct TagRef {
     pub name: String,
     pub revid: String,
-    /// Revno and URL of the tagged revision in the current branch.
-    /// `None` when the tag points outside this branch's history.
+    /// Revno of the tagged revision in the current branch. `None` when
+    /// the tag points outside this branch's history.
     pub revno: Option<String>,
-    pub url: Option<String>,
+    pub url: String,
 }
 
 pub(crate) fn collect_refs(state: &AppState) -> AppResult<RefsJson> {
@@ -588,10 +583,13 @@ pub(crate) fn collect_refs(state: &AppState) -> AppResult<RefsJson> {
                 .contains_key(&revid)
                 .then(|| whole.get_revno(&revid));
             TagRef {
-                name,
                 revid: revid.as_str().to_string(),
-                url: revno.as_ref().map(|r| state.url(&format!("/changes/{r}"))),
+                url: match &revno {
+                    Some(r) => state.url(&format!("/changes/{r}")),
+                    None => state.tag_url(&name),
+                },
                 revno,
+                name,
             }
         })
         .collect();

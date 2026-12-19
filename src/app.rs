@@ -58,8 +58,8 @@ pub struct AppState {
     pub base_url_prefix: String,
 }
 
-/// Characters that are percent-encoded in a branch name used as a
-/// single URL path segment. Notably includes `/`.
+/// Characters that are percent-encoded in a branch or tag name used as
+/// a single URL path segment. Notably includes `/`.
 const BRANCH_NAME_ENCODE_SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')
@@ -191,6 +191,25 @@ impl AppState {
         } else {
             format!("{}{}", self.url_prefix, path)
         }
+    }
+
+    /// URL that leads to the revision the tag `name` points at.
+    pub fn tag_url(&self, name: &str) -> String {
+        self.url(&format!(
+            "/+tag/{}",
+            percent_encoding::utf8_percent_encode(name, BRANCH_NAME_ENCODE_SET)
+        ))
+    }
+
+    /// URL of the page showing the revision `revid`.
+    pub fn revision_url(&self, revid: &RevisionId) -> String {
+        self.url(&format!(
+            "/revision/{}",
+            percent_encoding::utf8_percent_encode(
+                revid.as_str(),
+                percent_encoding::NON_ALPHANUMERIC
+            )
+        ))
     }
 
     /// Fetch the whole-history for `branch`'s current tip, consulting the
@@ -600,6 +619,7 @@ fn build_branch_router_inner(state: Arc<AppState>) -> Router {
         // the tip of this state's own branch: branches and tags change
         // without it moving.
         .route("/", get(refs::show))
+        .route("/+tag/{name}", get(refs::tag))
         .route("/+json/refs", get(json::refs));
     if state.branch_name.is_none() {
         router = router
@@ -699,13 +719,13 @@ mod tests {
                         name: "v0".to_string(),
                         revid: one.as_str().to_string(),
                         revno: Some("1".to_string()),
-                        url: Some("/changes/1".to_string()),
+                        url: "/changes/1".to_string(),
                     },
                     TagRef {
                         name: "v1".to_string(),
                         revid: two.as_str().to_string(),
                         revno: Some("2".to_string()),
-                        url: Some("/changes/2".to_string()),
+                        url: "/changes/2".to_string(),
                     },
                 ],
             }
@@ -727,13 +747,13 @@ mod tests {
                         name: "v0".to_string(),
                         revid: one.as_str().to_string(),
                         revno: Some("1".to_string()),
-                        url: Some("/+branch/feature%2Fdev/changes/1".to_string()),
+                        url: "/+branch/feature%2Fdev/changes/1".to_string(),
                     },
                     TagRef {
                         name: "v1".to_string(),
                         revid: two.as_str().to_string(),
                         revno: None,
-                        url: None,
+                        url: "/+branch/feature%2Fdev/+tag/v1".to_string(),
                     },
                 ],
             }
@@ -789,24 +809,24 @@ mod tests {
                 branches: vec![
                     RefEntry {
                         name: "feature/dev".to_string(),
-                        url: Some("/+branch/feature%2Fdev/changes".to_string()),
+                        url: "/+branch/feature%2Fdev/changes".to_string(),
                         last_commit: last_commit(&one),
                     },
                     RefEntry {
                         name: "master".to_string(),
-                        url: Some("/+branch/master/changes".to_string()),
+                        url: "/+branch/master/changes".to_string(),
                         last_commit: last_commit(&two),
                     },
                 ],
                 tags: vec![
                     RefEntry {
                         name: "v0".to_string(),
-                        url: None,
+                        url: "/+tag/v0".to_string(),
                         last_commit: last_commit(&one),
                     },
                     RefEntry {
                         name: "v1".to_string(),
-                        url: None,
+                        url: "/+tag/v1".to_string(),
                         last_commit: last_commit(&two),
                     },
                 ],
@@ -874,6 +894,59 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn revision_outside_branch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_one, two) = make_repo(tmp.path());
+        let state = make_state(tmp.path());
+        let router = build_router(state.clone());
+        // Only master has the second commit, tagged v1.
+        let dev = "/+branch/feature%2Fdev";
+        let revision_url = format!("{dev}{}", state.revision_url(&two));
+
+        let resp = get(&router, &format!("{dev}/+tag/v1")).await;
+        assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(
+            resp.headers().get(header::LOCATION).unwrap(),
+            revision_url.as_str()
+        );
+        let resp = get(&router, &format!("{dev}/+tag/missing")).await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+        let resp = get(&router, &revision_url).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        let heading = body.lines().find(|l| l.starts_with("<h1>")).unwrap();
+        assert_eq!(
+            heading,
+            format!("<h1>Viewing all changes in revision {}.</h1>", two.as_str())
+        );
+        // The parent is in the branch, so it goes by its revno.
+        let parent = body.lines().find(|l| l.contains(">1</a>")).unwrap().trim();
+        assert_eq!(
+            parent,
+            "<a href=\"/+branch/feature%2Fdev/revision/1\">1</a>"
+        );
+
+        let resp = get(&router, &format!("{dev}/+json/revision/{}", two.as_str())).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        for page in ["diff", "+revlog", "files"] {
+            let resp = get(&router, &format!("{dev}/{page}/{}", two.as_str())).await;
+            assert_eq!(resp.status(), StatusCode::OK, "{page}");
+        }
+
+        let resp = get(
+            &router,
+            &format!("{dev}/revision/git-v1:{}", "0".repeat(40)),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn front_page() {
         let tmp = tempfile::tempdir().unwrap();
         make_repo(tmp.path());
@@ -899,8 +972,8 @@ mod tests {
             vec![
                 "<td class=\"summcell\"><a class=\"link\" href=\"/+branch/feature%2Fdev/changes\">feature/dev</a></td>",
                 "<td class=\"summcell\"><a class=\"link\" href=\"/+branch/master/changes\">master</a></td>",
-                "<td class=\"summcell\">v0</td>",
-                "<td class=\"summcell\">v1</td>",
+                "<td class=\"summcell\"><a class=\"link\" href=\"/+tag/v0\">v0</a></td>",
+                "<td class=\"summcell\"><a class=\"link\" href=\"/+tag/v1\">v1</a></td>",
             ]
         );
     }
