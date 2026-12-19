@@ -33,6 +33,7 @@ struct ChangelogTemplate {
     nick: String,
     fileview_active: bool,
     url_prefix: String,
+    clone_command: &'static str,
     served_url: String,
     // page-specific
     last_revno: String,
@@ -124,6 +125,7 @@ fn pagination_query(filter_path: &Option<String>, start_revno: Option<&str>) -> 
 
 struct PageData {
     nick: String,
+    clone_command: &'static str,
     start_revno: String,
     end_revno: String,
     show_tag_col: bool,
@@ -234,6 +236,7 @@ async fn render(
 
         Ok::<_, AppError>(PageData {
             nick: history.nick,
+            clone_command: history.clone_command,
             start_revno,
             end_revno,
             show_tag_col,
@@ -267,6 +270,7 @@ async fn render(
         nick: data.nick,
         fileview_active: false,
         url_prefix: state.url_prefix.clone(),
+        clone_command: data.clone_command,
         served_url: state.root.clone(),
         last_revno: data.start_revno,
         end_revno: data.end_revno,

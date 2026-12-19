@@ -192,6 +192,8 @@ pub use breezyshim::foreign::ForeignInfo;
 pub struct History {
     pub last_revid: RevisionId,
     pub nick: String,
+    /// Command to suggest for getting a copy of the branch, e.g. `git clone`.
+    pub clone_command: &'static str,
     pub whole: WholeHistory,
     pub branch_tags: HashMap<RevisionId, Vec<String>>,
 }
@@ -249,6 +251,7 @@ impl History {
         Ok(History {
             last_revid,
             nick,
+            clone_command: crate::breezy::clone_command(branch),
             whole,
             branch_tags,
         })

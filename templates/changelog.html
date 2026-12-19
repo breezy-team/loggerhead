@@ -12,7 +12,7 @@ var revids = {{ revids_json|safe }};
 {% block heading %}
 <div id="branch-info">
 To get this branch, use: <br/>
-<code>bzr branch {{ served_url }}</code>
+<code>{{ clone_command }} {{ served_url }}</code>
 </div>
 {% if !filter_path.is_empty() %}
 <div id="breadcrumbs">&#187; Changes to <span>{{ filter_path }}</span></div>
