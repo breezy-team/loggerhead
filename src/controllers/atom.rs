@@ -22,21 +22,7 @@ const PAGE_SIZE: usize = 20;
 /// absolute `http(s)://host/<path>` URLs. The Host header gives
 /// us the scheme+host.
 pub async fn show(State(state): State<Arc<AppState>>, headers: HeaderMap) -> AppResult<Response> {
-    // axum 0.8 dropped the `Host` extractor; pull the Host header
-    // straight off the request. Scheme comes from X-Forwarded-Proto
-    // when set, else defaults to "http".
-    let host = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_string();
-    let scheme = headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| "http".into());
-    let prefix = state.url_prefix.clone();
-    let base = format!("{scheme}://{host}{prefix}");
+    let base = state.base_url(&headers);
 
     let (nick, entries) = tokio::task::spawn_blocking(move || -> AppResult<_> {
         let branch = open_branch(&state.root)?;

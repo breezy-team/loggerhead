@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::response::Html;
 use breezyshim::branch::Branch;
 use breezyshim::repository::Repository;
@@ -52,6 +53,7 @@ struct InventoryTemplate {
     // base
     nick: String,
     clone_command: &'static str,
+    clone_url: String,
     fileview_active: bool,
     url_prefix: String,
     // page
@@ -118,29 +120,33 @@ struct Entry {
 
 pub async fn show_root(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Query(q): Query<FilesQuery>,
 ) -> AppResult<Html<String>> {
-    render(state, None, String::new(), q).await
+    render(state, headers, None, String::new(), q).await
 }
 
 pub async fn show_rev(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Path(revno): Path<String>,
     Query(q): Query<FilesQuery>,
 ) -> AppResult<Html<String>> {
-    render(state, Some(revno), String::new(), q).await
+    render(state, headers, Some(revno), String::new(), q).await
 }
 
 pub async fn show_rev_path(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Path((revno, path)): Path<(String, String)>,
     Query(q): Query<FilesQuery>,
 ) -> AppResult<Html<String>> {
-    render(state, Some(revno), path, q).await
+    render(state, headers, Some(revno), path, q).await
 }
 
 async fn render(
     state: Arc<AppState>,
+    headers: HeaderMap,
     revno_req: Option<String>,
     path: String,
     q: FilesQuery,
@@ -150,6 +156,7 @@ async fn render(
     let (
         nick,
         clone_command,
+        public_branch,
         revno,
         revid_hex,
         tip_change,
@@ -318,6 +325,7 @@ async fn render(
         Ok::<_, AppError>((
             history.nick,
             history.clone_command,
+            history.public_branch,
             revno,
             revid_hex,
             tip_change_rec.map(ChangeView::from),
@@ -348,6 +356,7 @@ async fn render(
     let tmpl = InventoryTemplate {
         nick,
         clone_command,
+        clone_url: public_branch.unwrap_or_else(|| state_for_tmpl.base_url(&headers)),
         fileview_active: true,
         url_prefix: state_for_tmpl.url_prefix.clone(),
         revno,

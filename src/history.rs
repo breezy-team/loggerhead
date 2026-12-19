@@ -194,6 +194,8 @@ pub struct History {
     pub nick: String,
     /// Command to suggest for getting a copy of the branch, e.g. `git clone`.
     pub clone_command: &'static str,
+    /// The branch's configured `public_branch` location, if any.
+    pub public_branch: Option<String>,
     pub whole: WholeHistory,
     pub branch_tags: HashMap<RevisionId, Vec<String>>,
 }
@@ -252,6 +254,7 @@ impl History {
             last_revid,
             nick,
             clone_command: crate::breezy::clone_command(branch),
+            public_branch: branch.get_public_branch(),
             whole,
             branch_tags,
         })
