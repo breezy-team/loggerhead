@@ -34,6 +34,7 @@ struct ChangelogTemplate {
     current_ref: Option<CurrentRef>,
     fileview_active: bool,
     url_prefix: String,
+    static_prefix: String,
     clone_command: &'static str,
     clone_url: String,
     // page-specific
@@ -279,6 +280,7 @@ async fn render(
         current_ref: data.current_ref,
         fileview_active: false,
         url_prefix: state.url_prefix.clone(),
+        static_prefix: state.static_prefix.clone(),
         clone_command: data.clone_command,
         clone_url: data
             .public_branch

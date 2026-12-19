@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use clap::Parser;
+use tower_http::services::ServeDir;
 use tracing_subscriber::{EnvFilter, FmtSubscriber};
 
 use loggerhead::app::{build_router, AppState};
@@ -76,25 +77,32 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let prefix = normalize_prefix(&args.prefix);
+    let static_prefix = normalize_prefix(&args.static_prefix);
 
     let state = Arc::new(AppState::new(
         args.root.clone(),
         disk_cache,
         args.export_tarballs,
-        static_dir,
+        static_dir.clone(),
         args.user_dirs,
         args.trunk_dir.clone(),
         prefix.clone(),
+        static_prefix.clone(),
     ));
 
     let inner = build_router(state);
-    let router = if prefix.is_empty() {
+    let app = if prefix.is_empty() {
         inner
     } else {
         // Serve the same app under `<prefix>/…` when deployed behind a
         // reverse proxy that forwards the original path.
         Router::new().nest(&prefix, inner)
     };
+    // The static prefix need not be under --prefix, so serve it beside the
+    // app, not inside the nested router.
+    let router = Router::new()
+        .nest_service(&static_prefix, ServeDir::new(&static_dir))
+        .fallback_service(app);
 
     tracing::info!(%addr, root = %args.root, prefix = %args.prefix, "loggerhead starting");
     let listener = tokio::net::TcpListener::bind(addr).await?;

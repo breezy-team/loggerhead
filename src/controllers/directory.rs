@@ -20,12 +20,13 @@ struct DirectoryTemplate {
     #[allow(dead_code)]
     fileview_active: bool,
     url_prefix: String,
+    static_prefix: String,
     entries: Vec<Entry>,
 }
 
 struct Entry {
     name: String,
-    /// Href relative to the root — either a sub-branch view or a
+    /// Href under the URL prefix, either a sub-branch view or a
     /// drill-down into a deeper listing.
     href: String,
     /// True if this entry is itself a branch (so the row gets the
@@ -106,7 +107,7 @@ pub async fn show(State(state): State<Arc<AppState>>) -> AppResult<Html<String>>
                 Err(_) => (false, String::new(), String::new()),
             };
             out.push(Entry {
-                href: format!("/{name}/"),
+                href: format!("{}/{name}/", state2.url_prefix),
                 name,
                 is_branch,
                 last_committer,
@@ -121,6 +122,7 @@ pub async fn show(State(state): State<Arc<AppState>>) -> AppResult<Html<String>>
         nick: root_name,
         fileview_active: false,
         url_prefix: state.url_prefix.clone(),
+        static_prefix: state.static_prefix.clone(),
         entries,
     };
     Ok(Html(tmpl.render()?))

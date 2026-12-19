@@ -26,6 +26,10 @@ pub struct Args {
     #[arg(long, default_value = "")]
     pub prefix: String,
 
+    /// URL path of the static files, separate from `--prefix`.
+    #[arg(long, default_value = "/static")]
+    pub static_prefix: String,
+
     /// Directory to place the on-disk revision-info cache (SQLite).
     /// Python loggerhead calls this flag `--cache-dir`; `--cachepath`
     /// is kept as an alias.

@@ -24,6 +24,7 @@ struct RefsTemplate {
     #[allow(dead_code)]
     fileview_active: bool,
     url_prefix: String,
+    static_prefix: String,
     // page-specific
     listing: RefListing,
 }
@@ -146,6 +147,7 @@ pub async fn show(State(state): State<Arc<AppState>>) -> AppResult<Response> {
                 nick,
                 fileview_active: false,
                 url_prefix: state.url_prefix.clone(),
+                static_prefix: state.static_prefix.clone(),
                 listing,
             };
             return Ok(Html(tmpl.render()?).into_response());

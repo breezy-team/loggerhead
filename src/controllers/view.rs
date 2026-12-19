@@ -21,6 +21,7 @@ struct ViewTemplate {
     current_ref: Option<CurrentRef>,
     fileview_active: bool,
     url_prefix: String,
+    static_prefix: String,
     // page-specific
     revno: String,
     path: String,
@@ -67,6 +68,7 @@ async fn render(
     }
     let path_for_task = path_norm.clone();
     let url_prefix = state.url_prefix.clone();
+    let static_prefix = state.static_prefix.clone();
     let state_for_redirect = state.clone();
 
     let outcome = tokio::task::spawn_blocking(move || -> AppResult<Lookup> {
@@ -139,6 +141,7 @@ async fn render(
         current_ref,
         fileview_active: true,
         url_prefix,
+        static_prefix,
         revno,
         path: path_norm,
         lines,
