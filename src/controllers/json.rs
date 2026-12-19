@@ -20,7 +20,6 @@ use serde::Serialize;
 use similar::{ChangeTag, TextDiff};
 
 use crate::app::AppState;
-use crate::breezy::open_branch;
 use crate::controllers::changelog::ChangelogQuery;
 use crate::controllers::revision::RevisionQuery;
 use crate::history::{FileChangeKind, History};
@@ -90,7 +89,7 @@ async fn changes_render(
 ) -> AppResult<Json<ChangesJson>> {
     let filter_path = q.filter_path.clone();
     let out = tokio::task::spawn_blocking(move || -> AppResult<ChangesJson> {
-        let branch = open_branch(&state.root)?;
+        let branch = state.open_branch()?;
         let _lock = branch.lock_read()?;
         let whole = state.load_whole_history(&branch)?;
         let history = History::from_whole(&branch, (*whole).clone())?;
@@ -208,7 +207,7 @@ pub async fn revision(
 ) -> AppResult<Json<RevisionJson>> {
     let idref = percent_decode_str(&idref).decode_utf8_lossy().into_owned();
     let out = tokio::task::spawn_blocking(move || -> AppResult<RevisionJson> {
-        let branch = open_branch(&state.root)?;
+        let branch = state.open_branch()?;
         let _lock = branch.lock_read()?;
         let whole = state.load_whole_history(&branch)?;
         let history = History::from_whole(&branch, (*whole).clone())?;
@@ -319,7 +318,7 @@ async fn files_render(
     path: String,
 ) -> AppResult<Json<FilesJson>> {
     let out = tokio::task::spawn_blocking(move || -> AppResult<FilesJson> {
-        let branch = open_branch(&state.root)?;
+        let branch = state.open_branch()?;
         let _lock = branch.lock_read()?;
         let whole = state.load_whole_history(&branch)?;
         let history = History::from_whole(&branch, (*whole).clone())?;
@@ -459,7 +458,7 @@ pub async fn filediff(
         .decode_utf8_lossy()
         .into_owned();
     let out = tokio::task::spawn_blocking(move || -> AppResult<FileDiffJson> {
-        let branch = open_branch(&state.root)?;
+        let branch = state.open_branch()?;
         let _lock = branch.lock_read()?;
         let repo = branch.repository();
         let new_tree = repo.revision_tree(&new_revid)?;
@@ -513,5 +512,100 @@ pub async fn filediff(
         Ok(FileDiffJson { chunks })
     })
     .await??;
+    Ok(Json(out))
+}
+
+/// JSON body for `GET /+json/refs`: the branches and tags a viewer
+/// can switch to from the current branch.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct RefsJson {
+    /// Name of the branch being viewed; `None` for an unnamed default
+    /// branch.
+    pub current: Option<String>,
+    pub branches: Vec<BranchRef>,
+    pub tags: Vec<TagRef>,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct BranchRef {
+    /// `None` for an unnamed default branch.
+    pub name: Option<String>,
+    pub url: String,
+    pub current: bool,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct TagRef {
+    pub name: String,
+    pub revid: String,
+    /// Revno and URL of the tagged revision in the current branch.
+    /// `None` when the tag points outside this branch's history.
+    pub revno: Option<String>,
+    pub url: Option<String>,
+}
+
+pub(crate) fn collect_refs(state: &AppState) -> AppResult<RefsJson> {
+    let branch = state.open_branch()?;
+    let _lock = branch.lock_read()?;
+    let whole = state.load_whole_history(&branch)?;
+
+    let current = match &state.branch_name {
+        Some(name) => Some(name.clone()),
+        None => branch.name().filter(|n| !n.is_empty()),
+    };
+
+    let mut branches: Vec<BranchRef> = Vec::new();
+    let names = crate::breezy::branch_names(&state.root)?;
+    let only_default = names.len() == 1;
+    for name in names {
+        if !name.is_empty() {
+            branches.push(BranchRef {
+                url: format!("{}/changes", state.colocated_url_prefix(&name)),
+                current: current.as_deref() == Some(name.as_str()),
+                name: Some(name),
+            });
+        } else if !only_default
+            && crate::breezy::open_branch(&state.root)?
+                .name()
+                .is_none_or(|n| n.is_empty())
+        {
+            // A default branch that has no name of its own.
+            branches.push(BranchRef {
+                name: None,
+                url: format!("{}/changes", state.base_url_prefix),
+                current: current.is_none(),
+            });
+        }
+    }
+
+    let mut tags: Vec<TagRef> = branch
+        .tags()?
+        .get_tag_dict()?
+        .into_iter()
+        .map(|(name, revid)| {
+            let revno = whole
+                .index
+                .contains_key(&revid)
+                .then(|| whole.get_revno(&revid));
+            TagRef {
+                name,
+                revid: revid.as_str().to_string(),
+                url: revno.as_ref().map(|r| state.url(&format!("/changes/{r}"))),
+                revno,
+            }
+        })
+        .collect();
+    tags.sort_by(|a, b| a.name.cmp(&b.name));
+
+    Ok(RefsJson {
+        current,
+        branches,
+        tags,
+    })
+}
+
+/// `GET /+json/refs`: colocated branches and tags.
+pub async fn refs(State(state): State<Arc<AppState>>) -> AppResult<Json<RefsJson>> {
+    let out = tokio::task::spawn_blocking(move || collect_refs(&state)).await??;
     Ok(Json(out))
 }

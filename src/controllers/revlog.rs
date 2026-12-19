@@ -7,7 +7,6 @@ use breezyshim::branch::Branch;
 use percent_encoding::percent_decode_str;
 
 use crate::app::AppState;
-use crate::breezy::open_branch;
 use crate::history::{FileChangeKind, History};
 use crate::util::errors::{AppError, AppResult};
 use crate::util::fmt::hide_email;
@@ -47,7 +46,7 @@ pub async fn show(
         .into_owned();
     let url_prefix = state.url_prefix.clone();
     let tmpl = tokio::task::spawn_blocking(move || -> AppResult<RevLogTemplate> {
-        let branch = open_branch(&state.root)?;
+        let branch = state.open_branch()?;
         let _lock = branch.lock_read()?;
         let whole = state.load_whole_history(&branch)?;
         let history = History::from_whole(&branch, (*whole).clone())?;

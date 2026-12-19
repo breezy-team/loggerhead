@@ -9,9 +9,8 @@ use breezyshim::repository::Repository;
 use breezyshim::tree::{Kind, Tree};
 
 use crate::app::AppState;
-use crate::breezy::open_branch;
 use crate::highlight::highlight;
-use crate::history::History;
+use crate::history::{CurrentRef, History};
 use crate::util::errors::{AppError, AppResult};
 
 #[derive(Template)]
@@ -19,6 +18,7 @@ use crate::util::errors::{AppError, AppResult};
 struct ViewTemplate {
     // shared base
     nick: String,
+    current_ref: Option<CurrentRef>,
     fileview_active: bool,
     url_prefix: String,
     // page-specific
@@ -39,6 +39,7 @@ struct Line {
 enum Lookup {
     File {
         nick: String,
+        current_ref: Option<CurrentRef>,
         content: Vec<u8>,
         revno: String,
     },
@@ -69,7 +70,7 @@ async fn render(
     let state_for_redirect = state.clone();
 
     let outcome = tokio::task::spawn_blocking(move || -> AppResult<Lookup> {
-        let branch = open_branch(&state.root)?;
+        let branch = state.open_branch()?;
         let _lock = branch.lock_read()?;
         let whole = state.load_whole_history(&branch)?;
         let history = History::from_whole(&branch, (*whole).clone())?;
@@ -98,6 +99,7 @@ async fn render(
         }
         let bytes = tree.get_file_text(&p)?;
         Ok(Lookup::File {
+            current_ref: history.current_ref(&revid),
             nick: history.nick,
             content: bytes,
             revno,
@@ -105,12 +107,13 @@ async fn render(
     })
     .await??;
 
-    let (nick, content, revno) = match outcome {
+    let (nick, current_ref, content, revno) = match outcome {
         Lookup::File {
             nick,
+            current_ref,
             content,
             revno,
-        } => (nick, content, revno),
+        } => (nick, current_ref, content, revno),
         Lookup::Directory { revno } => {
             let target = state_for_redirect.url(&format!("/files/{revno}/{path_norm}"));
             return Ok(Redirect::permanent(&target).into_response());
@@ -133,6 +136,7 @@ async fn render(
 
     let tmpl = ViewTemplate {
         nick,
+        current_ref,
         fileview_active: true,
         url_prefix,
         revno,

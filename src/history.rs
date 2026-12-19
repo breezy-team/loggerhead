@@ -188,6 +188,13 @@ pub struct Change {
 /// crate-local `history::ForeignInfo`.
 pub use breezyshim::foreign::ForeignInfo;
 
+/// The branch or tag a page is showing, for the ref dropdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CurrentRef {
+    pub name: String,
+    pub is_tag: bool,
+}
+
 /// Branch-scoped history object, analogous to `loggerhead.history.History`.
 pub struct History {
     pub last_revid: RevisionId,
@@ -196,6 +203,9 @@ pub struct History {
     pub clone_command: &'static str,
     /// The branch's configured `public_branch` location, if any.
     pub public_branch: Option<String>,
+    /// Name of the branch within its control directory; `None` for an
+    /// unnamed default branch.
+    pub branch_name: Option<String>,
     pub whole: WholeHistory,
     pub branch_tags: HashMap<RevisionId, Vec<String>>,
 }
@@ -255,8 +265,26 @@ impl History {
             nick,
             clone_command: crate::breezy::clone_command(branch),
             public_branch: branch.get_public_branch(),
+            branch_name: branch.name().filter(|n| !n.is_empty()),
             whole,
             branch_tags,
+        })
+    }
+
+    /// The ref a page showing `revid` is on: a tag if `revid` is a
+    /// tagged revision other than the tip, the branch otherwise.
+    pub fn current_ref(&self, revid: &RevisionId) -> Option<CurrentRef> {
+        if *revid != self.last_revid {
+            if let Some(tag) = self.branch_tags.get(revid).and_then(|t| t.first()) {
+                return Some(CurrentRef {
+                    name: tag.clone(),
+                    is_tag: true,
+                });
+            }
+        }
+        self.branch_name.clone().map(|name| CurrentRef {
+            name,
+            is_tag: false,
         })
     }
 

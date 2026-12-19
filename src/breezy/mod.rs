@@ -25,30 +25,57 @@ pub fn is_http_serveable(branch: &dyn Branch) -> bool {
         .unwrap_or(true)
 }
 
+pub const GIT_CLONE: &str = "git clone";
+
 /// Command (without the location) to suggest for getting a copy of
 /// `branch`: the native git client for git repositories, Breezy for
 /// everything else.
 pub fn clone_command(branch: &dyn Branch) -> &'static str {
     match branch.vcs_type() {
-        VcsType::Git => "git clone",
+        VcsType::Git => GIT_CLONE,
         _ => "brz clone",
     }
 }
 
-/// Open a Breezy branch from a filesystem path or URL.
-pub fn open_branch(location: &str) -> Result<GenericBranch, AppError> {
-    let url = match Url::parse(location) {
-        Ok(u) => u,
+fn location_url(location: &str) -> Result<Url, AppError> {
+    match Url::parse(location) {
+        Ok(u) => Ok(u),
         Err(_) => {
             let abs = Path::new(location)
                 .canonicalize()
                 .map_err(|e| AppError::Other(format!("canonicalize {location}: {e}")))?;
             Url::from_directory_path(&abs)
-                .map_err(|()| AppError::Other(format!("cannot turn {abs:?} into file:// URL")))?
+                .map_err(|()| AppError::Other(format!("cannot turn {abs:?} into file:// URL")))
         }
-    };
-    let branch = breezyshim::branch::open_as_generic(&url)?;
+    }
+}
+
+/// Open a Breezy branch from a filesystem path or URL.
+pub fn open_branch(location: &str) -> Result<GenericBranch, AppError> {
+    let branch = breezyshim::branch::open_as_generic(&location_url(location)?)?;
     Ok(branch)
+}
+
+/// Open the colocated branch `name` in the control directory at `location`.
+pub fn open_colocated_branch(location: &str, name: &str) -> Result<GenericBranch, AppError> {
+    let controldir = breezyshim::controldir::open(&location_url(location)?, None)?;
+    match controldir.open_branch(Some(name)) {
+        Ok(branch) => Ok(*branch),
+        Err(breezyshim::error::Error::NotBranchError(..)) => {
+            Err(AppError::NotFound(format!("no branch named {name}")))
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Names of the branches in the control directory at `location`,
+/// sorted. The default branch, if there is one, is listed as `""`; in
+/// Git it also appears under its own name.
+pub fn branch_names(location: &str) -> Result<Vec<String>, AppError> {
+    let controldir = breezyshim::controldir::open(&location_url(location)?, None)?;
+    let mut names = controldir.branch_names()?;
+    names.sort();
+    Ok(names)
 }
 
 /// Information about a branch suitable for the landing page.

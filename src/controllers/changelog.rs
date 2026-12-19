@@ -12,8 +12,7 @@ use breezyshim::tree::Tree;
 use serde::Deserialize;
 
 use crate::app::AppState;
-use crate::breezy::open_branch;
-use crate::history::{Change, History};
+use crate::history::{Change, CurrentRef, History};
 use crate::util::errors::{AppError, AppResult};
 use crate::util::fmt::{approximate_date, hide_email, utc_iso};
 
@@ -32,6 +31,7 @@ const PAGE_SIZE: usize = 20;
 struct ChangelogTemplate {
     // shared base-template fields
     nick: String,
+    current_ref: Option<CurrentRef>,
     fileview_active: bool,
     url_prefix: String,
     clone_command: &'static str,
@@ -130,6 +130,7 @@ struct PageData {
     nick: String,
     clone_command: &'static str,
     public_branch: Option<String>,
+    current_ref: Option<CurrentRef>,
     start_revno: String,
     end_revno: String,
     show_tag_col: bool,
@@ -154,7 +155,7 @@ async fn render(
     let filter_path = q.filter_path.clone();
     let state2 = state.clone();
     let data = tokio::task::spawn_blocking(move || -> AppResult<PageData> {
-        let branch = open_branch(&state2.root)?;
+        let branch = state2.open_branch()?;
         let _lock = branch.lock_read()?;
         let whole = state2.load_whole_history(&branch)?;
         let history = History::from_whole(&branch, (*whole).clone())?;
@@ -240,6 +241,7 @@ async fn render(
         let revids_json = serde_json::Value::Object(revid_map).to_string();
 
         Ok::<_, AppError>(PageData {
+            current_ref: history.current_ref(&start_revid),
             nick: history.nick,
             clone_command: history.clone_command,
             public_branch: history.public_branch,
@@ -274,12 +276,13 @@ async fn render(
 
     let tmpl = ChangelogTemplate {
         nick: data.nick,
+        current_ref: data.current_ref,
         fileview_active: false,
         url_prefix: state.url_prefix.clone(),
         clone_command: data.clone_command,
         clone_url: data
             .public_branch
-            .unwrap_or_else(|| state.base_url(&headers)),
+            .unwrap_or_else(|| state.clone_url(&headers, data.clone_command)),
         last_revno: data.start_revno,
         end_revno: data.end_revno,
         show_tag_col: data.show_tag_col,

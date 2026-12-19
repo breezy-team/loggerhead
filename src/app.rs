@@ -5,10 +5,11 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{
-    routing::{get, post},
+    routing::{any, get, post},
     Router,
 };
 use moka::sync::Cache;
+use tower::ServiceExt;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 
@@ -49,7 +50,21 @@ pub struct AppState {
     /// first request via `http_serveable()` so subsequent requests
     /// don't re-read the config.
     pub http_serve_cache: std::sync::OnceLock<bool>,
+    /// Name of the colocated branch this state serves, or `None` for
+    /// the default branch of the control directory at `root`.
+    pub branch_name: Option<String>,
+    /// URL prefix of the default branch at `root`. Equal to
+    /// `url_prefix` unless this state serves a colocated branch.
+    pub base_url_prefix: String,
 }
+
+/// Characters that are percent-encoded in a branch name used as a
+/// single URL path segment. Notably includes `/`.
+const BRANCH_NAME_ENCODE_SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
 
 impl AppState {
     pub fn new(
@@ -64,7 +79,9 @@ impl AppState {
         let serve_mode = detect_serve_mode(&root, user_dirs, trunk_dir);
         Self {
             root,
+            base_url_prefix: url_prefix.clone(),
             url_prefix,
+            branch_name: None,
             serve_mode,
             whole_history_cache: Cache::new(10),
             disk_cache,
@@ -78,15 +95,55 @@ impl AppState {
     /// directory-mode deployment. Shares the disk cache and static-dir
     /// with the parent; gets its own in-memory history cache.
     pub fn nested(parent: &AppState, root: String, name: &str) -> Self {
+        let url_prefix = format!("{}/{name}", parent.url_prefix);
         Self {
             root,
-            url_prefix: format!("{}/{name}", parent.url_prefix),
+            base_url_prefix: url_prefix.clone(),
+            url_prefix,
+            branch_name: None,
             serve_mode: ServeMode::Branch,
             whole_history_cache: Cache::new(10),
             disk_cache: parent.disk_cache.clone(),
             export_tarballs: parent.export_tarballs,
             static_dir: parent.static_dir.clone(),
             http_serve_cache: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Build the `AppState` for the colocated branch `name` living in
+    /// the same control directory as `parent`. Cheap enough to do per
+    /// request: the history cache is keyed by tip revision, so it is
+    /// shared with the parent.
+    pub fn colocated(parent: &AppState, name: &str) -> Self {
+        Self {
+            root: parent.root.clone(),
+            url_prefix: parent.colocated_url_prefix(name),
+            base_url_prefix: parent.base_url_prefix.clone(),
+            branch_name: Some(name.to_string()),
+            serve_mode: ServeMode::Branch,
+            whole_history_cache: parent.whole_history_cache.clone(),
+            disk_cache: parent.disk_cache.clone(),
+            export_tarballs: parent.export_tarballs,
+            static_dir: parent.static_dir.clone(),
+            http_serve_cache: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// URL prefix under which the colocated branch `name` is served.
+    pub fn colocated_url_prefix(&self, name: &str) -> String {
+        format!(
+            "{}/+branch/{}",
+            self.base_url_prefix,
+            percent_encoding::utf8_percent_encode(name, BRANCH_NAME_ENCODE_SET)
+        )
+    }
+
+    /// Open the branch served by this state. Must be called from a
+    /// blocking context (holds the GIL).
+    pub fn open_branch(&self) -> Result<breezyshim::branch::GenericBranch, AppError> {
+        match &self.branch_name {
+            Some(name) => crate::breezy::open_colocated_branch(&self.root, name),
+            None => crate::breezy::open_branch(&self.root),
         }
     }
 
@@ -97,9 +154,8 @@ impl AppState {
         if let Some(v) = self.http_serve_cache.get() {
             return Ok(*v);
         }
-        let root = self.root.clone();
         let computed = tokio::task::block_in_place(move || -> Result<bool, AppError> {
-            let branch = crate::breezy::open_branch(&root)?;
+            let branch = self.open_branch()?;
             Ok(crate::breezy::is_http_serveable(&branch))
         })?;
         // If another thread won the race it's fine: OnceLock::set just
@@ -112,6 +168,20 @@ impl AppState {
     /// at, as seen by the client that sent `headers`.
     pub fn base_url(&self, headers: &HeaderMap) -> String {
         request_base_url(headers, &self.url_prefix)
+    }
+
+    /// Location to follow `clone_command` with to get a copy of this
+    /// branch. A colocated branch is cloned from the location of its
+    /// control directory, selected by name.
+    pub fn clone_url(&self, headers: &HeaderMap, clone_command: &str) -> String {
+        let base = request_base_url(headers, &self.base_url_prefix);
+        match &self.branch_name {
+            None => base,
+            Some(name) if clone_command == crate::breezy::GIT_CLONE => {
+                format!("{base} -b {name}")
+            }
+            Some(name) => format!("{base},branch={name}"),
+        }
     }
 
     /// Produce an absolute URL for `path` under this branch's prefix.
@@ -205,6 +275,50 @@ async fn http_serve_layer(
         return (StatusCode::NOT_FOUND, "not found").into_response();
     }
     next.run(req).await
+}
+
+/// Forward a `/+branch/<name>/<rest>` request to a router for the
+/// colocated branch `<name>`.
+async fn colocated_dispatch(
+    State(state): State<Arc<AppState>>,
+    req: Request,
+) -> Result<Response, AppError> {
+    let path = req.uri().path();
+    let tail = path
+        .strip_prefix("/+branch/")
+        .ok_or_else(|| AppError::Other(format!("unexpected colocated branch path {path}")))?;
+    let (name_enc, rest) = match tail.find('/') {
+        Some(i) => tail.split_at(i),
+        None => (tail, "/"),
+    };
+    let name = percent_encoding::percent_decode_str(name_enc)
+        .decode_utf8()
+        .map_err(|e| AppError::NotFound(format!("invalid branch name {name_enc}: {e}")))?
+        .into_owned();
+    let mut inner_uri = rest.to_string();
+    if let Some(q) = req.uri().query() {
+        inner_uri.push('?');
+        inner_uri.push_str(q);
+    }
+    let inner_uri: axum::http::Uri = inner_uri
+        .parse()
+        .map_err(|e| AppError::Other(format!("invalid request path {rest}: {e}")))?;
+
+    let router = build_branch_router_inner(Arc::new(AppState::colocated(&state, &name)));
+
+    // Build a fresh request rather than reusing the extensions: they
+    // carry the path parameters matched so far, which would confuse the
+    // `Path` extractors of the inner handlers.
+    let (parts, body) = req.into_parts();
+    let mut inner = Request::new(body);
+    *inner.method_mut() = parts.method;
+    *inner.version_mut() = parts.version;
+    *inner.headers_mut() = parts.headers;
+    *inner.uri_mut() = inner_uri;
+    match router.oneshot(inner).await {
+        Ok(resp) => Ok(resp),
+        Err(e) => match e {},
+    }
 }
 
 /// Returns the most recent tip-timestamp known for this branch, if any.
@@ -374,19 +488,10 @@ fn build_user_dirs_router(state: Arc<AppState>, trunk_dir: Option<String>) -> Ro
                 Ok(_) => {}
                 Err(_) => continue,
             }
-            let nested_prefix = format!("/~{user}/{branch_name}");
-            let child_state = Arc::new(AppState {
-                root: child_root,
-                url_prefix: format!("{}{nested_prefix}", state.url_prefix),
-                serve_mode: ServeMode::Branch,
-                whole_history_cache: Cache::new(10),
-                disk_cache: state.disk_cache.clone(),
-                export_tarballs: state.export_tarballs,
-                static_dir: state.static_dir.clone(),
-                http_serve_cache: std::sync::OnceLock::new(),
-            });
+            let nested_name = format!("~{user}/{branch_name}");
+            let child_state = Arc::new(AppState::nested(&state, child_root, &nested_name));
             let branch_router = build_branch_router_inner(child_state);
-            router = router.nest(&nested_prefix, branch_router);
+            router = router.nest(&format!("/{nested_name}"), branch_router);
         }
     }
 
@@ -459,7 +564,7 @@ fn build_branch_router_inner(state: Arc<AppState>) -> Router {
         annotate, atom, changelog, diff, download, filediff, inventory, json, revision, revlog,
         search, smart, view,
     };
-    Router::new()
+    let mut router = Router::new()
         .route("/", get(root_redirect))
         .route("/health", get(health))
         .route("/.bzr/smart", post(smart::handle))
@@ -500,6 +605,17 @@ fn build_branch_router_inner(state: Arc<AppState>) -> Router {
             state.clone(),
             last_modified_layer,
         ))
+        // Added after the Last-Modified layer, which only knows about
+        // the tip of this state's own branch: branches and tags change
+        // without it moving.
+        .route("/+json/refs", get(json::refs));
+    if state.branch_name.is_none() {
+        router = router
+            .route("/+branch/{name}", any(colocated_dispatch))
+            .route("/+branch/{name}/", any(colocated_dispatch))
+            .route("/+branch/{name}/{*rest}", any(colocated_dispatch));
+    }
+    router
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             http_serve_layer,
@@ -510,6 +626,194 @@ fn build_branch_router_inner(state: Arc<AppState>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controllers::json::{collect_refs, BranchRef, RefsJson, TagRef};
+    use breezyshim::workingtree::WorkingTree;
+
+    /// A git repository with branches `master` (two commits, tagged
+    /// `v0` and `v1`) and `feature/dev` (only the first commit).
+    /// Returns the revision ids of the two commits.
+    fn make_repo(path: &std::path::Path) -> (RevisionId, RevisionId) {
+        breezyshim::init();
+        let url = url::Url::from_directory_path(path).unwrap();
+        let master =
+            breezyshim::controldir::create_branch_convenience_as_generic(&url, None, "git")
+                .unwrap();
+        let controldir = master.controldir();
+        let wt = controldir.open_workingtree().unwrap();
+        let commit = |message: &str| {
+            wt.build_commit()
+                .message(message)
+                .committer("Joe Tester <joe@example.com>")
+                .allow_pointless(true)
+                .commit()
+                .unwrap()
+        };
+        let one = commit("one");
+        master.tags().unwrap().set_tag("v0", &one).unwrap();
+        let dev = controldir.create_branch(Some("feature/dev")).unwrap();
+        dev.generate_revision_history(&one).unwrap();
+        let two = commit("two");
+        master.tags().unwrap().set_tag("v1", &two).unwrap();
+        (one, two)
+    }
+
+    fn make_state(path: &std::path::Path) -> Arc<AppState> {
+        Arc::new(AppState::new(
+            path.to_str().unwrap().to_string(),
+            None,
+            false,
+            path.join("static"),
+            false,
+            None,
+            String::new(),
+        ))
+    }
+
+    fn branch_refs(current: &str) -> Vec<BranchRef> {
+        vec![
+            BranchRef {
+                name: Some("feature/dev".to_string()),
+                url: "/+branch/feature%2Fdev/changes".to_string(),
+                current: current == "feature/dev",
+            },
+            BranchRef {
+                name: Some("master".to_string()),
+                url: "/+branch/master/changes".to_string(),
+                current: current == "master",
+            },
+        ]
+    }
+
+    #[test]
+    fn refs_of_default_branch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (one, two) = make_repo(tmp.path());
+        let state = make_state(tmp.path());
+        assert_eq!(
+            collect_refs(&state).unwrap(),
+            RefsJson {
+                current: Some("master".to_string()),
+                branches: branch_refs("master"),
+                tags: vec![
+                    TagRef {
+                        name: "v0".to_string(),
+                        revid: one.as_str().to_string(),
+                        revno: Some("1".to_string()),
+                        url: Some("/changes/1".to_string()),
+                    },
+                    TagRef {
+                        name: "v1".to_string(),
+                        revid: two.as_str().to_string(),
+                        revno: Some("2".to_string()),
+                        url: Some("/changes/2".to_string()),
+                    },
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn refs_of_colocated_branch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (one, two) = make_repo(tmp.path());
+        let state = AppState::colocated(&make_state(tmp.path()), "feature/dev");
+        assert_eq!(
+            collect_refs(&state).unwrap(),
+            RefsJson {
+                current: Some("feature/dev".to_string()),
+                branches: branch_refs("feature/dev"),
+                tags: vec![
+                    TagRef {
+                        name: "v0".to_string(),
+                        revid: one.as_str().to_string(),
+                        revno: Some("1".to_string()),
+                        url: Some("/+branch/feature%2Fdev/changes/1".to_string()),
+                    },
+                    TagRef {
+                        name: "v1".to_string(),
+                        revid: two.as_str().to_string(),
+                        revno: None,
+                        url: None,
+                    },
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn current_ref_of_page() {
+        use crate::history::{CurrentRef, History};
+        let tmp = tempfile::tempdir().unwrap();
+        let (one, two) = make_repo(tmp.path());
+        let branch = make_state(tmp.path()).open_branch().unwrap();
+        let _lock = branch.lock_read().unwrap();
+        let history = History::new(&branch).unwrap();
+        // The tip is tagged too, but there the branch wins.
+        assert_eq!(
+            history.current_ref(&two),
+            Some(CurrentRef {
+                name: "master".to_string(),
+                is_tag: false,
+            })
+        );
+        assert_eq!(
+            history.current_ref(&one),
+            Some(CurrentRef {
+                name: "v0".to_string(),
+                is_tag: true,
+            })
+        );
+    }
+
+    async fn get(router: &Router, uri: &str) -> Response {
+        let req = Request::builder()
+            .uri(uri)
+            .header(header::HOST, "localhost")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        router.clone().oneshot(req).await.unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn colocated_branch_routes() {
+        let tmp = tempfile::tempdir().unwrap();
+        make_repo(tmp.path());
+        let router = build_router(make_state(tmp.path()));
+
+        let resp = get(&router, "/+branch/feature%2Fdev/changes").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let resp = get(&router, "/+branch/feature%2Fdev").await;
+        assert_eq!(resp.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(
+            resp.headers().get(header::LOCATION).unwrap(),
+            "/+branch/feature%2Fdev/changes"
+        );
+
+        // The second commit only exists on master.
+        let resp = get(&router, "/+branch/master/revision/2").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let resp = get(&router, "/+branch/feature%2Fdev/revision/2").await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+        let resp = get(&router, "/+branch/missing/changes").await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+        let resp = get(&router, "/+branch/feature%2Fdev/changes").await;
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        let hint = body.lines().find(|l| l.starts_with("<code>")).unwrap();
+        assert_eq!(
+            hint,
+            "<code>git clone http://localhost -b feature/dev</code>"
+        );
+
+        // Colocated branches are not nested.
+        let resp = get(&router, "/+branch/master/+branch/master/changes").await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
 
     #[test]
     fn request_base_url_plain() {

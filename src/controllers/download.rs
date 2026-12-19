@@ -13,7 +13,6 @@ use breezyshim::tree::Tree;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 
 use crate::app::AppState;
-use crate::breezy::open_branch;
 use crate::history::History;
 use crate::util::errors::{AppError, AppResult};
 use crate::util::fmt::http_date;
@@ -43,7 +42,7 @@ pub async fn show_file(
 
     let path_for_task = path.clone();
     let (content, timestamp) = tokio::task::spawn_blocking(move || -> AppResult<(Vec<u8>, f64)> {
-        let branch = open_branch(&state.root)?;
+        let branch = state.open_branch()?;
         let _lock = branch.lock_read()?;
         let whole = state.load_whole_history(&branch)?;
         let history = History::from_whole(&branch, (*whole).clone())?;
@@ -96,7 +95,7 @@ pub async fn tarball(
     // awkward; for the sizes most loggerhead deployments see this is a fair
     // tradeoff, and we can revisit with a bounded mpsc channel if needed.
     let (bytes, filename, timestamp) = tokio::task::spawn_blocking(move || -> AppResult<_> {
-        let branch = open_branch(&state.root)?;
+        let branch = state.open_branch()?;
         let _lock = branch.lock_read()?;
         let whole = state.load_whole_history(&branch)?;
         let history = History::from_whole(&branch, (*whole).clone())?;

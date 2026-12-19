@@ -9,8 +9,7 @@ use percent_encoding::percent_decode_str;
 use serde::Deserialize;
 
 use crate::app::AppState;
-use crate::breezy::open_branch;
-use crate::history::{Change, FileChange, FileChangeKind, History};
+use crate::history::{Change, CurrentRef, FileChange, FileChangeKind, History};
 use crate::util::errors::{AppError, AppResult};
 use crate::util::fmt::{hide_email, utc_iso};
 
@@ -37,6 +36,7 @@ pub struct RevisionQuery {
 struct RevisionTemplate {
     // shared base fields
     nick: String,
+    current_ref: Option<CurrentRef>,
     fileview_active: bool,
     url_prefix: String,
     // page-specific
@@ -127,13 +127,14 @@ async fn render(state: Arc<AppState>, idref: String, q: RevisionQuery) -> AppRes
 
     let state2 = state.clone();
     let compare_ref = q.compare_revid.clone();
-    let (nick, change, file_changes, compare_revno): (
+    let (current_ref, nick, change, file_changes, compare_revno): (
+        Option<CurrentRef>,
         String,
         Change,
         Vec<FileChange>,
         Option<String>,
     ) = tokio::task::spawn_blocking(move || -> AppResult<_> {
-        let branch = open_branch(&state2.root)?;
+        let branch = state2.open_branch()?;
         let _lock = branch.lock_read()?;
         let whole = state2.load_whole_history(&branch)?;
         let history = History::from_whole(&branch, (*whole).clone())?;
@@ -161,7 +162,13 @@ async fn render(state: Arc<AppState>, idref: String, q: RevisionQuery) -> AppRes
             }
             None => (history.get_file_changes(&branch, &revid)?, None),
         };
-        Ok::<_, AppError>((history.nick, change, file_changes, compare_revno))
+        Ok::<_, AppError>((
+            history.current_ref(&revid),
+            history.nick,
+            change,
+            file_changes,
+            compare_revno,
+        ))
     })
     .await??;
 
@@ -255,6 +262,7 @@ async fn render(state: Arc<AppState>, idref: String, q: RevisionQuery) -> AppRes
 
     let tmpl = RevisionTemplate {
         nick,
+        current_ref,
         fileview_active: false,
         url_prefix: state.url_prefix.clone(),
         revno: change.revno,
