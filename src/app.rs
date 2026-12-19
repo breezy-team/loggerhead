@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{
@@ -108,6 +108,12 @@ impl AppState {
         Ok(computed)
     }
 
+    /// Absolute `http(s)://host/<prefix>` URL this branch is served
+    /// at, as seen by the client that sent `headers`.
+    pub fn base_url(&self, headers: &HeaderMap) -> String {
+        request_base_url(headers, &self.url_prefix)
+    }
+
     /// Produce an absolute URL for `path` under this branch's prefix.
     pub fn url(&self, path: &str) -> String {
         if self.url_prefix.is_empty() {
@@ -147,6 +153,21 @@ impl AppState {
         self.whole_history_cache.insert(tip, w.clone());
         Ok(w)
     }
+}
+
+/// axum 0.8 dropped the `Host` extractor, so the host comes straight
+/// from the Host header. Scheme comes from X-Forwarded-Proto when set,
+/// else defaults to "http".
+fn request_base_url(headers: &HeaderMap, url_prefix: &str) -> String {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("http");
+    format!("{scheme}://{host}{url_prefix}")
 }
 
 /// Permanent redirect to `/changes`, matching Python loggerhead's root
@@ -484,4 +505,27 @@ fn build_branch_router_inner(state: Arc<AppState>) -> Router {
             http_serve_layer,
         ))
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_base_url_plain() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("example.com:8080"));
+        assert_eq!(
+            request_base_url(&headers, "/foo"),
+            "http://example.com:8080/foo"
+        );
+    }
+
+    #[test]
+    fn request_base_url_forwarded_proto() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("example.com"));
+        headers.insert("x-forwarded-proto", HeaderValue::from_static("https"));
+        assert_eq!(request_base_url(&headers, ""), "https://example.com");
+    }
 }

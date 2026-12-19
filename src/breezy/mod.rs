@@ -7,6 +7,7 @@
 use std::path::Path;
 
 use breezyshim::branch::{Branch, GenericBranch};
+use breezyshim::foreign::VcsType;
 use url::Url;
 
 use crate::util::errors::AppError;
@@ -22,6 +23,16 @@ pub fn is_http_serveable(branch: &dyn Branch) -> bool {
         .get_config()
         .get_user_option_as_bool("http_serve", true)
         .unwrap_or(true)
+}
+
+/// Command (without the location) to suggest for getting a copy of
+/// `branch`: the native git client for git repositories, Breezy for
+/// everything else.
+pub fn clone_command(branch: &dyn Branch) -> &'static str {
+    match branch.vcs_type() {
+        VcsType::Git => "git clone",
+        _ => "brz clone",
+    }
 }
 
 /// Open a Breezy branch from a filesystem path or URL.
@@ -56,4 +67,32 @@ pub fn branch_info(location: &str) -> Result<BranchInfo, AppError> {
         last_revision: last_rev.as_str().to_string(),
         revno,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_branch(format: &str) -> (tempfile::TempDir, GenericBranch) {
+        breezyshim::init();
+        let td = tempfile::tempdir().unwrap();
+        let format = breezyshim::controldir::FORMAT_REGISTRY
+            .make_controldir(format)
+            .unwrap();
+        breezyshim::controldir::create_standalone_workingtree(td.path(), &format).unwrap();
+        let branch = open_branch(td.path().to_str().unwrap()).unwrap();
+        (td, branch)
+    }
+
+    #[test]
+    fn clone_command_git() {
+        let (_td, branch) = make_branch("git");
+        assert_eq!(clone_command(&branch), "git clone");
+    }
+
+    #[test]
+    fn clone_command_bzr() {
+        let (_td, branch) = make_branch("2a");
+        assert_eq!(clone_command(&branch), "brz clone");
+    }
 }

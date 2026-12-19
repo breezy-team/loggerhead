@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::response::Html;
 use breezyshim::branch::Branch;
 use breezyshim::repository::Repository;
@@ -33,7 +34,8 @@ struct ChangelogTemplate {
     nick: String,
     fileview_active: bool,
     url_prefix: String,
-    served_url: String,
+    clone_command: &'static str,
+    clone_url: String,
     // page-specific
     last_revno: String,
     /// Revno at the end of the current page (for the "From Revision X to Y"
@@ -77,19 +79,21 @@ struct ChangeView {
 /// `GET /changes` — full mainline from the branch tip.
 pub async fn show(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Query(q): Query<ChangelogQuery>,
 ) -> AppResult<Html<String>> {
-    render(state, None, q).await
+    render(state, headers, None, q).await
 }
 
 /// `GET /changes/:revno` — log starting from `revno` (Python loggerhead's
 /// "view history from revision N" link).
 pub async fn show_from(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Path(revno): Path<String>,
     Query(q): Query<ChangelogQuery>,
 ) -> AppResult<Html<String>> {
-    render(state, Some(revno), q).await
+    render(state, headers, Some(revno), q).await
 }
 
 /// Build the base query-string for pagination links: echoes `filter_path`
@@ -124,6 +128,8 @@ fn pagination_query(filter_path: &Option<String>, start_revno: Option<&str>) -> 
 
 struct PageData {
     nick: String,
+    clone_command: &'static str,
+    public_branch: Option<String>,
     start_revno: String,
     end_revno: String,
     show_tag_col: bool,
@@ -140,6 +146,7 @@ struct PageData {
 
 async fn render(
     state: Arc<AppState>,
+    headers: HeaderMap,
     start_ref: Option<String>,
     q: ChangelogQuery,
 ) -> AppResult<Html<String>> {
@@ -234,6 +241,8 @@ async fn render(
 
         Ok::<_, AppError>(PageData {
             nick: history.nick,
+            clone_command: history.clone_command,
+            public_branch: history.public_branch,
             start_revno,
             end_revno,
             show_tag_col,
@@ -267,7 +276,10 @@ async fn render(
         nick: data.nick,
         fileview_active: false,
         url_prefix: state.url_prefix.clone(),
-        served_url: state.root.clone(),
+        clone_command: data.clone_command,
+        clone_url: data
+            .public_branch
+            .unwrap_or_else(|| state.base_url(&headers)),
         last_revno: data.start_revno,
         end_revno: data.end_revno,
         show_tag_col: data.show_tag_col,
