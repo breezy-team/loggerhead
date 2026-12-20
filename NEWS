@@ -1,8 +1,8 @@
 What's changed in loggerhead?
 =============================
 
-3.2.1 [UNRELEASED]
-------------------
+3.2.1 [20Dec2026]
+-----------------
 
     - Show a list of branches and tags on the front page when the
       default branch has no revisions, such as when the ``HEAD`` of a
