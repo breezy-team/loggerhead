@@ -464,6 +464,21 @@ async fn render_error_page(State(static_prefix): State<String>, mut res: Respons
     res
 }
 
+/// Nest `inner` at `path` and redirect `{path}/` to `location`, which is
+/// `path` with any outer prefix in front. A router nested at `/x` matches
+/// `/x` but not `/x/`, and the directory listing and breadcrumbs link to `/x/`.
+pub fn nest_with_slash_redirect(
+    router: Router,
+    path: &str,
+    inner: Router,
+    location: String,
+) -> Router {
+    router.nest(path, inner).route(
+        &format!("{path}/"),
+        get(move || async move { Redirect::permanent(&location) }),
+    )
+}
+
 fn build_directory_router(state: Arc<AppState>) -> Router {
     use crate::controllers::directory;
     let static_dir = state.static_dir.clone();
@@ -493,8 +508,9 @@ fn build_directory_router(state: Arc<AppState>) -> Router {
             Err(_) => continue,
         }
         let child_state = Arc::new(AppState::nested(&state, child_root, &name));
+        let location = child_state.url_prefix.clone();
         let branch_router = build_branch_router_inner(child_state);
-        router = router.nest(&format!("/{name}"), branch_router);
+        router = nest_with_slash_redirect(router, &format!("/{name}"), branch_router, location);
     }
     router.layer(TraceLayer::new_for_http())
 }
@@ -537,8 +553,14 @@ fn build_user_dirs_router(state: Arc<AppState>, trunk_dir: Option<String>) -> Ro
             }
             let nested_name = format!("~{user}/{branch_name}");
             let child_state = Arc::new(AppState::nested(&state, child_root, &nested_name));
+            let location = child_state.url_prefix.clone();
             let branch_router = build_branch_router_inner(child_state);
-            router = router.nest(&format!("/{nested_name}"), branch_router);
+            router = nest_with_slash_redirect(
+                router,
+                &format!("/{nested_name}"),
+                branch_router,
+                location,
+            );
         }
     }
 
@@ -559,8 +581,14 @@ fn build_user_dirs_router(state: Arc<AppState>, trunk_dir: Option<String>) -> Ro
                 Err(_) => continue,
             }
             let child_state = Arc::new(AppState::nested(&state, child_root, &branch_name));
+            let location = child_state.url_prefix.clone();
             let branch_router = build_branch_router_inner(child_state);
-            router = router.nest(&format!("/{branch_name}"), branch_router);
+            router = nest_with_slash_redirect(
+                router,
+                &format!("/{branch_name}"),
+                branch_router,
+                location,
+            );
         }
     }
 
@@ -1081,5 +1109,34 @@ mod tests {
             resp.headers()[header::LOCATION],
             "/assets/images/favicon.ico"
         );
+    }
+
+    #[tokio::test]
+    async fn trailing_slash_redirects() {
+        breezyshim::init();
+        let tmp = tempfile::tempdir().unwrap();
+        let trunk = url::Url::from_directory_path(tmp.path().join("trunk")).unwrap();
+        breezyshim::controldir::create_branch_convenience_as_generic(&trunk, None, "git").unwrap();
+        let state = AppState::new(
+            tmp.path().to_string_lossy().into_owned(),
+            None,
+            false,
+            tmp.path().join("static"),
+            false,
+            None,
+            "/bzr".to_string(),
+            "/static".to_string(),
+        );
+        let router = nest_with_slash_redirect(
+            Router::new(),
+            "/bzr",
+            build_router(Arc::new(state)),
+            "/bzr".to_string(),
+        );
+        for (uri, location) in [("/bzr/", "/bzr"), ("/bzr/trunk/", "/bzr/trunk")] {
+            let resp = get(&router, uri).await;
+            assert_eq!(resp.status(), StatusCode::PERMANENT_REDIRECT, "{uri}");
+            assert_eq!(resp.headers()[header::LOCATION], location, "{uri}");
+        }
     }
 }
