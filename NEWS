@@ -1,6 +1,15 @@
 What's changed in loggerhead?
 =============================
 
+3.2.2 [UNRELEASED]
+------------------
+
+    - Answer requests for a file that does not exist in the tree with
+      404 rather than 500. (Jelmer Vernooĳ)
+
+    - Fix the download links in listings of subdirectories, which left
+      out the directory. (Jelmer Vernooĳ)
+
 3.2.1 [20Dec2026]
 -----------------
 

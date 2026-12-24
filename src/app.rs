@@ -1011,6 +1011,67 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 
+    /// A git repository whose only file is `docs/readme.txt`. Returns
+    /// the revision id of the commit adding it.
+    fn make_repo_with_subdir(path: &std::path::Path) -> RevisionId {
+        use breezyshim::tree::MutableTree;
+        breezyshim::init();
+        let url = url::Url::from_directory_path(path).unwrap();
+        let master =
+            breezyshim::controldir::create_branch_convenience_as_generic(&url, None, "git")
+                .unwrap();
+        let wt = master.controldir().open_workingtree().unwrap();
+        std::fs::create_dir(path.join("docs")).unwrap();
+        std::fs::write(path.join("docs/readme.txt"), "hello\n").unwrap();
+        wt.add(&[
+            std::path::Path::new("docs"),
+            std::path::Path::new("docs/readme.txt"),
+        ])
+        .unwrap();
+        wt.build_commit()
+            .message("add docs")
+            .committer("Joe Tester <joe@example.com>")
+            .commit()
+            .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn download_link_in_subdirectory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let revid = make_repo_with_subdir(tmp.path());
+        let router = build_router(make_state(tmp.path()));
+
+        let page = get_html(&router, "/files/1/docs").await;
+        let download = format!("/download/{}/docs/readme.txt", revid.as_str());
+        assert_eq!(
+            links(&page, "a[title^=Download]"),
+            vec![(download.clone(), String::new())]
+        );
+        let resp = get(&router, &download).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], b"hello\n");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn missing_file_is_not_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let revid = make_repo_with_subdir(tmp.path());
+        let router = build_router(make_state(tmp.path()));
+
+        for uri in [
+            format!("/download/{}/readme.txt", revid.as_str()),
+            "/view/1/readme.txt".to_string(),
+            "/annotate/1/readme.txt".to_string(),
+            "/files/1/missing".to_string(),
+        ] {
+            let resp = get(&router, &uri).await;
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{uri}");
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn front_page() {
         let tmp = tempfile::tempdir().unwrap();

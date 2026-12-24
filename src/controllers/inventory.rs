@@ -105,6 +105,8 @@ impl From<Change> for ChangeView {
 struct Entry {
     name: String,
     href: String,
+    /// Path of the entry from the root of the tree.
+    path: String,
     #[allow(dead_code)]
     kind: &'static str,
     is_dir: bool,
@@ -265,6 +267,7 @@ async fn render(
                 Entry {
                     name,
                     href,
+                    path: full,
                     kind: kind_str,
                     is_dir,
                     size,

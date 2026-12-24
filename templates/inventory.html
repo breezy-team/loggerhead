@@ -78,7 +78,7 @@ To get this branch, use: <br/>
 </td>
 <td class="expcell">
   {% if !e.is_dir %}
-  <a href="{{ url_prefix }}/download/{{ e.last_revid_hex }}/{{ e.name }}" title="Download {{ e.name }} at revision {{ e.last_revno }}"><img alt="Download File" src="{{ static_prefix }}/images/ico_file_download.gif" /></a>
+  <a href="{{ url_prefix }}/download/{{ e.last_revid_hex }}/{{ e.path }}" title="Download {{ e.name }} at revision {{ e.last_revno }}"><img alt="Download File" src="{{ static_prefix }}/images/ico_file_download.gif" /></a>
   {% endif %}
 </td>
 </tr>
