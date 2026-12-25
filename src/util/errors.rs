@@ -94,6 +94,9 @@ impl From<breezyshim::error::Error> for AppError {
             breezyshim::error::Error::NoSuchRevision(revid) => {
                 AppError::NotFound(format!("no revision {revid}"))
             }
+            breezyshim::error::Error::NoSuchFile(path) => {
+                AppError::NotFound(format!("no file {}", path.display()))
+            }
             e => AppError::Breezy(Box::new(e)),
         }
     }
